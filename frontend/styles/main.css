@@ -1,0 +1,65 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
+
+:html, body, [class*="css"] {
+  font-family: "DM Sans", sans-serif;
+}
+.stApp {
+  background: #f7f8f5;
+  color: #172235;
+}
+[data-testid="stSidebar"] {
+  background: #ffffff;
+  border-right: 1px solid #e8ebe6;
+}
+.estate-card {
+  background: #ffffff;
+  border: 1px solid #e8ebe6;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 8px 24px rgba(23, 34, 53, 0.04);
+  margin-bottom: 14px;
+}
+.metric-label {
+  color: #697268;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.metric-value {
+  color: #172235;
+  font-size: 28px;
+  font-weight: 700;
+}
+.hero {
+  background: #173b2c;
+  color: #ffffff;
+  border-radius: 18px;
+  padding: 28px;
+  margin-bottom: 20px;
+}
+.hero h1, .hero p { color: #ffffff; }
+.status-pill {
+  display: inline-block;
+  border-radius: 999px;
+  background: #edf4ef;
+  color: #246b47;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.warning-box {
+  background: #fff8e8;
+  border: 1px solid #efd89a;
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #755b20;
+}
+.section-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 18px 0 10px 0;
+}
+a { color: #246b47; }
+div[data-testid="stButton"] button {
+  border-radius: 10px;
+  min-height: 42px;
+}

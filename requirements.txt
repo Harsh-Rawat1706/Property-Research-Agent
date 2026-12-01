@@ -1,0 +1,34 @@
+# LangGraph workflow, LLM provider, and web research
+langchain-core
+langchain-groq
+langchain-tavily
+langgraph
+langgraph-checkpoint-postgres
+psycopg[binary,pool]
+
+# Configuration and validation
+python-dotenv
+pydantic
+pydantic-settings
+
+# API server
+anyio
+fastapi
+httpx
+uvicorn[standard]
+
+# Database and authentication
+SQLAlchemy>=2.0,<2.1
+alembic
+email-validator
+argon2-cffi
+PyJWT[crypto]
+
+# Streamlit frontend
+streamlit
+requests
+pandas
+plotly
+
+# Tests
+pytest
