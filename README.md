@@ -143,6 +143,10 @@ Open `http://localhost:8501`. The frontend reads `API_BASE_URL` from
 
 ## API endpoints
 
+For a complete frontend integration guide with request/response examples,
+authentication, error handling, and Render/CORS setup, see
+[API_GUIDE.md](./API_GUIDE.md).
+
 - `GET /` — service links to API docs and health.
 - `GET /health` — application and PostgreSQL health.
 - `POST /api/v1/auth/register` — create an account.
