@@ -1,8 +1,19 @@
 from html import escape
 from pathlib import Path
+import re
 from urllib.parse import urlparse
 
 import streamlit.components.v1 as components
+
+
+_FORBIDDEN_TEXT = re.compile(
+    r"\b(?:unknown|null|none|error|traceback|no evidence found|"
+    r"research failed|synthesis failed|no items reported|"
+    r"automated narrative synthesis unavailable|evidence id|"
+    r"source score|freshness score|relevance score|completeness score|"
+    r"missing data|missing information|insufficient data)\b",
+    re.IGNORECASE,
+)
 
 
 def safe_url(value: str | None) -> str | None:
@@ -14,245 +25,131 @@ def safe_url(value: str | None) -> str | None:
     return parsed.geturl()
 
 
-def _cards(preferences: dict) -> str:
-    budget = preferences.get("budget_inr")
-    budget_text = "Not available"
-    if isinstance(budget, (int, float)):
-        if budget >= 10_000_000:
-            budget_text = f"₹{budget / 10_000_000:.2f} crore"
-        elif budget >= 100_000:
-            budget_text = f"₹{budget / 100_000:.2f} lakh"
-        else:
-            budget_text = f"₹{budget:,.0f}"
-    cards = [
-        ("Location", f"{preferences.get('preferred_cities', ['Not available'])[0] if preferences.get('preferred_cities') else 'Not available'}"),
-        ("Property type", str(preferences.get("property_type", "Not available")).replace("_", " ").title()),
-        ("Budget", budget_text),
-        ("Horizon", f"{preferences.get('investment_horizon_years', 'Not available')} years"),
-    ]
-    return "".join(
-        f'<div class="snapshot-card"><span>{escape(label)}</span><strong>{escape(value)}</strong></div>'
-        for label, value in cards
-    )
+def _safe_text(value: object) -> str:
+    text = " ".join(str(value).split())
+    return "" if not text or _FORBIDDEN_TEXT.search(text) else escape(text)
+
+
+def _claim_list(items: list[dict], limit: int) -> str:
+    rows = []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        text = _safe_text(item.get("text", ""))
+        if text:
+            rows.append(f"<li>{text}</li>")
+    return "".join(rows)
 
 
 def render_report(report: dict, preferences: dict | None = None):
     preferences = preferences or report.get("investment_profile") or {}
-    verdict = escape(str(report.get("verdict") or "INSUFFICIENT DATA"))
-    investment_recommendation = escape(
-        str(report.get("investment_recommendation") or "INSUFFICIENT_DATA")
-        .replace("_", " ")
+    brief = report.get("investor_brief") or {}
+    locality = _safe_text(report.get("locality", "")) or "Property research"
+    city = _safe_text(report.get("city", ""))
+    overview = _claim_list([brief.get("overview") or {}], 1)
+
+    sections = []
+    for heading, key, limit in (
+        ("Connectivity", "connectivity", 4),
+        ("Key developments", "developments", 3),
+        ("Advantages", "advantages", 3),
+        ("Concerns", "concerns", 2),
+    ):
+        rows = []
+        if key == "developments":
+            for item in brief.get(key, [])[:limit]:
+                if not isinstance(item, dict):
+                    continue
+                name = _safe_text(item.get("name", ""))
+                benefit = _safe_text(item.get("benefit", ""))
+                status = str(item.get("status", ""))
+                if name and benefit and status in {
+                    "operational",
+                    "under_construction",
+                    "approved",
+                    "proposed",
+                    "announced",
+                }:
+                    rows.append(
+                        f"<li><strong>{name}</strong> "
+                        f"({escape(status.replace('_', ' ').title())}): "
+                        f"{benefit}</li>"
+                    )
+        else:
+            rows = _claim_list(brief.get(key, []), limit).split("</li>")
+            rows = [row + "</li>" for row in rows if row]
+        if rows:
+            sections.append(
+                f"<section><h2>{heading}</h2><ul>{''.join(rows)}</ul></section>"
+            )
+
+    verdict = _safe_text(brief.get("verdict", ""))
+    investment_view = _claim_list([brief.get("investment_view") or {}], 1)
+    takeaway = _claim_list([brief.get("final_takeaway") or {}], 1)
+    closing = ""
+    if verdict or investment_view:
+        closing += (
+            '<section class="view"><h2>Investor view</h2>'
+            f"<strong>{verdict}</strong><ul>{investment_view}</ul></section>"
+        )
+    if takeaway:
+        closing += f"<section><h2>Takeaway</h2><ul>{takeaway}</ul></section>"
+
+    source_links = []
+    for source in brief.get("sources", [])[:5]:
+        if not isinstance(source, dict):
+            continue
+        title = _safe_text(source.get("title", ""))
+        url = safe_url(source.get("source_url"))
+        if title and url:
+            source_links.append(
+                f'<li><a href="{escape(url, quote=True)}" '
+                f'target="_blank" rel="noopener noreferrer">{title}</a></li>'
+            )
+    source_section = (
+        f"<section><h2>Sources</h2><ul>{''.join(source_links)}</ul></section>"
+        if source_links else ""
     )
-    investment_score = report.get("investment_score_percent")
-    if not isinstance(investment_score, (int, float)):
-        investment_score = 0
-    investment_score = max(0, min(100, int(investment_score)))
-    status = escape(str(report.get("report_status") or "provisional").replace("_", " ").title())
-    locality = escape(str(report.get("locality") or "Not available"))
-    city = escape(str(report.get("city") or "Not available"))
-    title = escape(f"{locality} Investment Research")
 
-    reasons = "".join(
-        f"<li>{escape(str(reason))}</li>"
-        for reason in report.get("verdict_reasons") or []
-    )
-    missing = "".join(
-        f"<li>{escape(str(item))}</li>"
-        for item in report.get("critical_missing_information") or report.get("data_gaps") or []
-    )
-
-    def claim_list(items: list[dict], empty: str) -> str:
-        if not items:
-            return f"<li>{escape(empty)}</li>"
-        return "".join(
-            "<li>"
-            f"{escape(str(item.get('text') or ''))}"
-            f"<span class='citation'>Evidence: {escape(', '.join(item.get('evidence_ids') or []) or 'not cited')}</span>"
-            "</li>"
-            for item in items
-        )
-
-    quick_summary = report.get("quick_summary") or {}
-    summary_sections = "".join(
-        f"<div><h4>{escape(label)}</h4><ul>{claim_list(quick_summary.get(key) or [], empty)}</ul></div>"
-        for label, key, empty in (
-            ("Promising", "promising", "No source-backed positives were identified."),
-            ("Needs attention", "needs_attention", "No source-backed concerns were identified."),
-        )
-    )
-    unknown_items = "".join(
-        f"<li>{escape(str(item))}</li>"
-        for item in quick_summary.get("unknown") or []
-    )
-    next_steps = "".join(
-        f"<li>{escape(str(item))}</li>"
-        for item in quick_summary.get("next_steps") or []
-    )
-
-    claim_sections = "".join(
-        f"<section><h3>{escape(title)}</h3><ul>{claim_list(report.get(key) or [], empty)}</ul></section>"
-        for title, key, empty in (
-            ("Locality overview", "locality_overview", "No source-backed locality overview is available."),
-            ("Advantages", "advantages", "No supported advantages were identified."),
-            ("Disadvantages", "disadvantages", "No supported disadvantages were identified."),
-            ("Investment factors", "investment_potential", "No source-backed investment factors were identified."),
-        )
-    )
-
-    budget_rows = ""
-    for item in report.get("budget_assessments") or []:
-        budget_rows += (
-            "<tr>"
-            f"<td>{escape(str(item.get('locality_name') or 'Unknown'))}</td>"
-            f"<td>{escape(str(item.get('property_type') or 'Not available').replace('_', ' ').title())}</td>"
-            f"<td>{escape(str(item.get('status') or 'INSUFFICIENT_DATA').replace('_', ' '))}</td>"
-            f"<td>{escape(str(item.get('explanation') or 'Not available'))}</td>"
-            "</tr>"
-        )
-
-    project_rows = ""
-    for item in report.get("infrastructure_projects") or []:
-        status_text = str(item.get("status") or "unknown").replace("_", " ").title()
-        if item.get("status_conflict"):
-            status_text += " (conflicting reports)"
-        project_rows += (
-            "<tr>"
-            f"<td><strong>{escape(str(item.get('name') or 'Project'))}</strong>"
-            f"<span class='citation'>Evidence: {escape(', '.join(item.get('evidence_ids') or []) or 'not cited')}</span></td>"
-            f"<td>{escape(status_text)}</td>"
-            f"<td>{escape(str(item.get('location') or 'Not available'))}</td>"
-            f"<td>{escape(str(item.get('relevance') or 'Not available'))}</td>"
-            f"<td>{escape(str(item.get('uncertainty') or ''))}</td>"
-            "</tr>"
-        )
-
-    ranking_rows = ""
-    for item in report.get("locality_rankings") or []:
-        component_scores = item.get("component_scores") or {}
-        completeness = (item.get("data_completeness") or {}).get("percentage")
-        ranking_rows += (
-            "<tr>"
-            f"<td><strong>{escape(str(item.get('locality_name', 'Unknown')))}</strong></td>"
-            f"<td>{escape(str(item.get('score', 'N/A')))}</td>"
-            f"<td>{escape(str(component_scores.get('budget_compatibility', 'N/A')))}</td>"
-            f"<td>{escape(str(component_scores.get('infrastructure', 'N/A')))}</td>"
-            f"<td>{escape(str(component_scores.get('connectivity', 'N/A')))}</td>"
-            f"<td>{escape(str(completeness if completeness is not None else 'N/A'))}%</td>"
-            "</tr>"
-        )
-
-    listing_rows = ""
-    for item in report.get("property_listing_evidence") or []:
-        url = safe_url(item.get("source_url"))
-        source = (
-            f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
-            f"{escape(str(item.get('source_title') or 'Source'))}</a>"
-            if url else escape(str(item.get("source_title") or "Source unavailable"))
-        )
-        listing_rows += (
-            "<tr>"
-            f"<td>{escape(str(item.get('locality_name', 'Unknown')))}</td>"
-            f"<td>{escape(str(item.get('price_text', 'Not available')))}</td>"
-            f"<td>{escape(str(item.get('property_type') or 'Not available'))}</td>"
-            f"<td>{escape(str(item.get('area_text') or item.get('area_sqft') or 'Not available'))}</td>"
-            f"<td>{source}</td>"
-            "</tr>"
-        )
-
-    risk_rows = ""
-    for risk in report.get("risks") or []:
-        risk_rows += (
-            "<tr>"
-            f"<td><strong>{escape(str(risk.get('title', 'Risk')))}</strong></td>"
-            f"<td>{escape(str(risk.get('category', 'unknown')).title())}</td>"
-            f"<td><span class='risk {escape(str(risk.get('severity', 'unknown')))}'>{escape(str(risk.get('severity', 'unknown')).upper())}</span></td>"
-            f"<td>{escape(str(risk.get('potential_impact', 'Not available')))}</td>"
-            f"<td>{escape(str(risk.get('verification_action', 'Independent verification required')))}</td>"
-            f"<td>{escape(', '.join(risk.get('evidence_ids') or []) or 'Not source-cited')}</td>"
-            "</tr>"
-        )
-
-    source_rows = ""
-    for source in report.get("sources") or []:
-        url = safe_url(source.get("source_url") or source.get("url"))
-        link = (
-            f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
-            f"{escape(str(source.get('title') or source.get('source_name') or 'Source'))}</a>"
-            if url else escape(str(source.get("title") or "Source unavailable"))
-        )
-        reference = source.get("evidence_id") or source.get("category") or "Source"
-        source_rows += (
-            "<tr>"
-            f"<td>{link}<span class='citation'>Reference: {escape(str(reference))}</span></td>"
-            f"<td>{escape(str(source.get('source_name') or 'Not identified'))}</td>"
-            f"<td>{escape(str(source.get('published_at') or 'Not available'))}</td>"
-            f"<td>{escape(str(source.get('information_used') or 'Not available'))}</td>"
-            "</tr>"
-        )
-
-    checklist = "".join(
-        f"<li>{escape(str(item))}</li>"
-        for item in report.get("due_diligence_checklist") or []
-    )
-    summary = escape(str(report.get("executive_summary") or "No executive summary is available."))
-    disclaimer = escape(str(report.get("disclaimer") or "Research assistance only; not certified financial or legal advice."))
+    profile_items = []
+    for label, key in (
+        ("Property", "property_type"),
+        ("Budget", "budget_inr"),
+        ("Horizon", "investment_horizon_years"),
+    ):
+        value = preferences.get(key)
+        if value is not None and value != "":
+            profile_items.append(
+                f"<div><span>{label}</span><strong>{escape(str(value))}</strong></div>"
+            )
+    profile = "".join(profile_items)
 
     css_path = Path(__file__).resolve().parents[1] / "styles" / "report.css"
     css = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
-
     html = f"""<!doctype html>
-<html><head><meta charset="utf-8"><style>{css}</style></head>
-<body>
-<main class="report">
-  <header class="cover">
-    <div><div class="brand">ESTATEIQ / RESEARCH INTELLIGENCE</div><h1>{title}</h1><p>{city}, India</p></div>
-    <div class="cover-meta"><span>REPORT STATUS</span><strong>{status}</strong><span>REPORT ID</span><code>{escape(str(report.get('report_id') or 'Not available'))}</code></div>
-  </header>
-  <section class="snapshot">{_cards(preferences)}</section>
-  <section class="verdict">
-    <div>
-      <span>EXECUTIVE INVESTMENT VERDICT</span>
-      <h2>{verdict}</h2>
-      <div class="investment-score">
-        <div><span>RECOMMENDATION</span><strong>{investment_recommendation}</strong></div>
-        <div><span>INVESTMENT CONFIDENCE</span><strong>{investment_score}%</strong></div>
-      </div>
-      <div class="score-track"><div class="score-fill" style="width:{investment_score}%"></div></div>
-    </div>
-    <p>{summary}</p>
-  </section>
-  <section><h3>Why this verdict was assigned</h3><ul>{reasons}</ul></section>
-  <section><h3>Critical missing information</h3><ul>{missing or '<li>No additional data gaps were recorded.</li>'}</ul></section>
-  <section class="quick-summary"><h3>Quick summary</h3>
-    <div class="summary-grid">{summary_sections}</div>
-    <div class="summary-grid">
-      <div><h4>What remains unknown</h4><ul>{unknown_items or '<li>No additional unknowns recorded.</li>'}</ul></div>
-      <div><h4>Suggested next steps</h4><ul>{next_steps or '<li>Complete independent property due diligence.</li>'}</ul></div>
-    </div>
-  </section>
-  {claim_sections}
-  <section><h3>Budget assessment</h3>
-    <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Property type</th><th>Status</th><th>Explanation</th></tr></thead><tbody>{budget_rows or '<tr><td colspan="4">No property-type-matched budget assessment available.</td></tr>'}</tbody></table></div>
-    <p class="note">Asking-price evidence is not a registered transaction price or a guarantee of current availability.</p>
-  </section>
-  <section><h3>Infrastructure projects</h3>
-    <div class="table-wrap"><table><thead><tr><th>Project</th><th>Reported status</th><th>Location</th><th>Relevance</th><th>Uncertainty</th></tr></thead><tbody>{project_rows or '<tr><td colspan="5">No source-backed infrastructure projects were available.</td></tr>'}</tbody></table></div>
-  </section>
-  <section><h3>Locality ranking</h3>
-    <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Overall</th><th>Budget</th><th>Infrastructure evidence</th><th>Connectivity evidence</th><th>Completeness</th></tr></thead><tbody>{ranking_rows or '<tr><td colspan="6">No ranking data available.</td></tr>'}</tbody></table></div>
-  </section>
-  <section><h3>Property evidence</h3>
-    <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Price evidence</th><th>Property type</th><th>Area</th><th>Source</th></tr></thead><tbody>{listing_rows or '<tr><td colspan="5">No verified listing evidence available.</td></tr>'}</tbody></table></div>
-  </section>
-  <section><h3>Risk assessment</h3>
-    <div class="table-wrap"><table><thead><tr><th>Risk</th><th>Category</th><th>Severity</th><th>Potential impact</th><th>Verification</th><th>Evidence IDs</th></tr></thead><tbody>{risk_rows or '<tr><td colspan="6">No detailed risks were recorded.</td></tr>'}</tbody></table></div>
-  </section>
-  <section><h3>Due-diligence checklist</h3><ul class="checklist">{checklist or '<li>Complete independent property and locality verification.</li>'}</ul></section>
-  <section><h3>Sources and evidence register</h3>
-    <div class="table-wrap"><table><thead><tr><th>Source</th><th>Publisher</th><th>Publication date</th><th>Information used</th></tr></thead><tbody>{source_rows or '<tr><td colspan="4">No source register is available.</td></tr>'}</tbody></table></div>
-  </section>
-  <footer><p>{disclaimer}</p><button onclick="window.print()">Print report</button></footer>
-</main>
-</body></html>"""
+<html><head><meta charset="utf-8"><style>
+{css}
+body {{ background: #f4f7f4; }}
+.brief {{ max-width: 900px; margin: auto; padding: 28px; color: #172235; }}
+.brief header {{ border-bottom: 1px solid #dfe5df; padding: 18px 0; }}
+.brief .brand {{ color: #246b47; font-size: 11px; letter-spacing: 1.8px; font-weight: 800; }}
+.brief h1 {{ color: #173b2c; margin: 8px 0 4px; }}
+.brief .profile {{ display: flex; flex-wrap: wrap; gap: 12px; padding: 16px 0; }}
+.brief .profile div {{ background: white; border: 1px solid #e4e9e3; border-radius: 8px; padding: 10px 14px; }}
+.brief .profile span {{ display: block; color: #697268; font-size: 10px; text-transform: uppercase; }}
+.brief .view {{ background: #173b2c; color: white; border-radius: 10px; padding: 16px; }}
+.brief .view h2 {{ color: white; border: 0; }}
+.brief h2 {{ color: #173b2c; font-size: 17px; border-bottom: 1px solid #dfe5df; padding-bottom: 6px; }}
+.brief li {{ line-height: 1.55; margin: 5px 0; }}
+.brief a {{ color: #246b47; }}
+</style></head>
+<body><main class="brief">
+  <header><div class="brand">ESTATEIQ / INVESTOR BRIEF</div>
+    <h1>{locality}</h1><p>{city}</p></header>
+  <section class="profile">{profile}</section>
+  {f'<section><h2>Locality overview</h2><ul>{overview}</ul></section>' if overview else ''}
+  {''.join(sections)}{closing}{source_section}
+  <footer><p>EstateIQ | Research assistance only</p></footer>
+</main></body></html>"""
 
-    components.html(html, height=1600, scrolling=True)
+    components.html(html, height=1200, scrolling=True)

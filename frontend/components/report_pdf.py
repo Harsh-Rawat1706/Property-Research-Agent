@@ -1,76 +1,69 @@
 from io import BytesIO
+import re
 from xml.sax.saxutils import escape, quoteattr
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import (
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
+from reportlab.pdfgen import canvas
+from reportlab.platypus import Paragraph
 
 from frontend.components.report_renderer import safe_url
 
 
-def _text(value) -> str:
-    text = str(value if value not in (None, "") else "Not available")
-    text = (
+_FORBIDDEN_TEXT = re.compile(
+    r"\b(?:unknown|null|none|error|traceback|no evidence found|"
+    r"research failed|synthesis failed|no items reported|"
+    r"automated narrative synthesis unavailable|evidence id|"
+    r"source score|freshness score|relevance score|completeness score|"
+    r"missing data|missing information|insufficient data)\b",
+    re.IGNORECASE,
+)
+_ALLOWED_STATUSES = {
+    "operational",
+    "under_construction",
+    "approved",
+    "proposed",
+    "announced",
+}
+
+
+def _safe_text(value: object) -> str:
+    text = " ".join(str(value).split())
+    if not text or _FORBIDDEN_TEXT.search(text):
+        return ""
+    return escape(
         text.replace("₹", "INR ")
+        .replace("\u2010", "-")
+        .replace("\u2011", "-")
         .replace("–", "-")
         .replace("—", "-")
         .replace("’", "'")
+        .replace("\u00a0", " ")
+        .replace("\u202f", " ")
     )
-    return escape(text)
 
 
-def _paragraph(value, style) -> Paragraph:
-    return Paragraph(_text(value).replace("\n", "<br/>"), style)
+def _claim_text(claim: dict | None) -> str:
+    return _safe_text(claim.get("text", "")) if isinstance(claim, dict) else ""
 
 
-def _bullet_items(items: list, style) -> list:
-    if not items:
-        return [_paragraph("No information available.", style)]
-    return [
-        _paragraph(f"- {item}", style)
-        for item in items
-    ]
-
-
-def _claim_items(items: list[dict], style) -> list:
-    if not items:
-        return [_paragraph("No source-backed information available.", style)]
-    return [
-        _paragraph(
-            f"- {item.get('text', 'Not available')} "
-            f"(Evidence: {', '.join(item.get('evidence_ids') or []) or 'not cited'})",
-            style,
-        )
-        for item in items
-    ]
-
-
-def _table(rows: list[list], widths: list[float]) -> Table:
-    table = Table(rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#173b2c")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#dfe5df")),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
-            colors.white,
-            colors.HexColor("#f5f8f5"),
-        ]),
-    ]))
-    return table
+def _draw_paragraph(
+    pdf: canvas.Canvas,
+    text: str,
+    style: ParagraphStyle,
+    x: float,
+    top: float,
+    width: float,
+    bottom: float,
+) -> float | None:
+    paragraph = Paragraph(text, style)
+    _, height = paragraph.wrap(width, top - bottom)
+    if top - height < bottom:
+        return None
+    paragraph.drawOn(pdf, x, top - height)
+    return top - height - 4
 
 
 def build_report_pdf(
@@ -78,315 +71,223 @@ def build_report_pdf(
     preferences: dict | None = None,
 ) -> bytes:
     preferences = preferences or report.get("investment_profile") or {}
+    brief = report.get("investor_brief") or {}
+    page_width, page_height = A4
+    left = right = 16 * mm
+    bottom = 16 * mm
+    width = page_width - left - right
+    footer_limit = bottom + 16
     buffer = BytesIO()
-    document = SimpleDocTemplate(
+    pdf = canvas.Canvas(
         buffer,
         pagesize=A4,
-        rightMargin=16 * mm,
-        leftMargin=16 * mm,
-        topMargin=18 * mm,
-        bottomMargin=18 * mm,
-        title=f"{report.get('locality', 'Locality')} Investment Research",
-        author="EstateIQ",
+        pageCompression=1,
+        invariant=1,
     )
-    base = getSampleStyleSheet()
+    pdf.setTitle(f"{report.get('locality', 'Locality')} Investor Brief")
+    pdf.setAuthor("EstateIQ")
+
+    styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        "ReportTitle",
-        parent=base["Title"],
+        "BriefTitle",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=20,
+        leading=23,
+        alignment=0,
         textColor=colors.HexColor("#173b2c"),
-        fontSize=22,
-        leading=27,
-        alignment=TA_CENTER,
-        spaceAfter=6,
-    )
-    heading_style = ParagraphStyle(
-        "ReportHeading",
-        parent=base["Heading2"],
-        textColor=colors.HexColor("#173b2c"),
-        fontSize=13,
-        leading=16,
-        spaceBefore=12,
-        spaceAfter=6,
-        keepWithNext=True,
+        spaceAfter=0,
     )
     body_style = ParagraphStyle(
-        "ReportBody",
-        parent=base["BodyText"],
-        fontSize=9,
-        leading=13,
-        spaceAfter=4,
+        "BriefBody",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.HexColor("#25332b"),
+        spaceAfter=0,
     )
-    small_style = ParagraphStyle(
-        "ReportSmall",
+    heading_style = ParagraphStyle(
+        "BriefHeading",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        fontSize=9.5,
+        leading=12,
+        textColor=colors.HexColor("#173b2c"),
+    )
+    source_style = ParagraphStyle(
+        "BriefSource",
         parent=body_style,
         fontSize=7.5,
-        leading=10,
+        leading=9,
+        textColor=colors.HexColor("#246b47"),
     )
-    header_style = ParagraphStyle(
-        "ReportTableHeader",
-        parent=small_style,
-        textColor=colors.white,
-        fontName="Helvetica-Bold",
+
+    y = page_height - 13 * mm
+    pdf.setFillColor(colors.HexColor("#246b47"))
+    pdf.setFont("Helvetica-Bold", 7)
+    pdf.drawString(left, y, "ESTATEIQ  /  INVESTOR BRIEF")
+    y -= 8 * mm
+    raw_locality = str(report.get("locality", "")).title()
+    locality = _safe_text(raw_locality)
+    title = _safe_text(f"{raw_locality} | {report.get('city', '')}")
+    if not title:
+        title = locality or "Property investment brief"
+    title_bottom = _draw_paragraph(
+        pdf, title, title_style, left, y, width, footer_limit + 80
     )
-    cell_style = small_style
-    width = A4[0] - 32 * mm
-    content = [
-        Spacer(1, 8 * mm),
-        _paragraph(
-            f"{report.get('locality', 'Locality')} Investment Research",
-            title_style,
-        ),
-        _paragraph(
-            f"{report.get('city', 'City')} | "
-            f"Status: {str(report.get('report_status', 'provisional')).replace('_', ' ').title()}",
-            body_style,
-        ),
-        _paragraph(
-            f"Verdict: {report.get('verdict', 'INSUFFICIENT DATA')} | "
-            f"Recommendation: {str(report.get('investment_recommendation', 'INSUFFICIENT_DATA')).replace('_', ' ')} | "
-            f"Evidence score: {report.get('investment_score_percent', 0)}%",
-            body_style,
-        ),
-        Spacer(1, 4 * mm),
-        _paragraph("Executive summary", heading_style),
-        _paragraph(
-            report.get("executive_summary", "No summary is available."),
-            body_style,
-        ),
-    ]
+    if title_bottom is not None:
+        y = title_bottom
+    y -= 3 * mm
 
-    snapshot = [
-        [
-            _paragraph("Property type", header_style),
-            _paragraph("Budget", header_style),
-            _paragraph("Horizon", header_style),
-            _paragraph("Risk tolerance", header_style),
-        ],
-        [
-            _paragraph(
-                str(preferences.get("property_type", "Not available")).replace("_", " ").title(),
-                cell_style,
-            ),
-            _paragraph(preferences.get("budget_inr", "Not available"), cell_style),
-            _paragraph(
-                f"{preferences.get('investment_horizon_years', 'Not available')} years",
-                cell_style,
-            ),
-            _paragraph(preferences.get("risk_tolerance", "Not available"), cell_style),
-        ],
-    ]
-    content.extend([
-        _table(snapshot, [width * .25] * 4),
-        _paragraph("Quick summary", heading_style),
-    ])
-    quick = report.get("quick_summary") or {}
-    for label, key in (
-        ("Promising", "promising"),
-        ("Needs attention", "needs_attention"),
-    ):
-        content.append(_paragraph(label, base["Heading3"]))
-        content.extend(_claim_items(quick.get(key) or [], body_style))
-    for label, key in (("Unknown", "unknown"), ("Next steps", "next_steps")):
-        content.append(_paragraph(label, base["Heading3"]))
-        content.extend(_bullet_items(quick.get(key) or [], body_style))
-
-    sections = (
-        ("Locality overview", "locality_overview"),
-        ("Advantages", "advantages"),
-        ("Disadvantages", "disadvantages"),
-        ("Investment potential", "investment_potential"),
+    profile_fields = []
+    property_type = _safe_text(
+        str(preferences.get("property_type", "")).replace("_", " ").title()
     )
-    for title, key in sections:
-        content.append(_paragraph(title, heading_style))
-        content.extend(_claim_items(report.get(key) or [], body_style))
-
-    content.append(_paragraph("Budget assessment", heading_style))
-    budget_rows = [[
-        _paragraph(label, header_style)
-        for label in ("Locality", "Property type", "Status", "Assessment")
-    ]]
-    for item in report.get("budget_assessments") or []:
-        budget_rows.append([
-            _paragraph(item.get("locality_name"), cell_style),
-            _paragraph(str(item.get("property_type", "")).replace("_", " "), cell_style),
-            _paragraph(item.get("status"), cell_style),
-            _paragraph(item.get("explanation"), cell_style),
-        ])
-    if len(budget_rows) == 1:
-        budget_rows.append([
-            _paragraph("No assessment available.", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-        ])
-    content.append(_table(
-        budget_rows,
-        [width * .18, width * .18, width * .19, width * .45],
-    ))
-
-    content.append(_paragraph("Property listing evidence", heading_style))
-    listing_rows = [[
-        _paragraph(label, header_style)
-        for label in ("Locality", "Asking price", "Type / area", "Source")
-    ]]
-    for item in report.get("property_listing_evidence") or []:
-        source_url = safe_url(item.get("source_url"))
-        source_title = _text(item.get("source_title", "Source"))
-        source = (
-            f"<link href={quoteattr(source_url)} color=\"#246b47\">{source_title}</link>"
-            if source_url
-            else source_title
+    budget = preferences.get("budget_inr")
+    if isinstance(budget, (int, float)):
+        if budget >= 10_000_000:
+            budget_text = f"INR {budget / 10_000_000:.2f} crore"
+        elif budget >= 100_000:
+            budget_text = f"INR {budget / 100_000:.2f} lakh"
+        else:
+            budget_text = f"INR {budget:,.0f}"
+        profile_fields.append(f"Budget: {budget_text}")
+    horizon = preferences.get("investment_horizon_years")
+    if isinstance(horizon, (int, float)):
+        profile_fields.append(f"Horizon: {horizon:g} years")
+    if property_type:
+        profile_fields.insert(0, f"Property: {property_type}")
+    profile = escape("  |  ".join(profile_fields))
+    if profile:
+        profile_bottom = _draw_paragraph(
+            pdf, profile, body_style, left, y, width, footer_limit + 70
         )
-        area = item.get("area_text") or item.get("area_sqft") or "Area not stated"
-        listing_rows.append([
-            _paragraph(item.get("locality_name"), cell_style),
-            _paragraph(item.get("price_text"), cell_style),
-            _paragraph(
-                f"{str(item.get('property_type') or 'Unknown').replace('_', ' ')}; {area}",
-                cell_style,
-            ),
-            Paragraph(source, cell_style),
-        ])
-    if len(listing_rows) == 1:
-        listing_rows.append([
-            _paragraph("No verified listing evidence available.", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-        ])
-    content.append(_table(
-        listing_rows,
-        [width * .18, width * .22, width * .26, width * .34],
-    ))
+        if profile_bottom is not None:
+            y = profile_bottom
 
-    content.append(_paragraph("Infrastructure projects", heading_style))
-    project_rows = [[
-        _paragraph(label, header_style)
-        for label in ("Project", "Status", "Location / relevance", "Uncertainty")
-    ]]
-    for item in report.get("infrastructure_projects") or []:
-        project_rows.append([
-            _paragraph(item.get("name"), cell_style),
-            _paragraph(item.get("status"), cell_style),
-            _paragraph(
-                f"{item.get('location', '')} {item.get('relevance', '')} "
-                f"Evidence: {', '.join(item.get('evidence_ids') or []) or 'not cited'}",
-                cell_style,
-            ),
-            _paragraph(item.get("uncertainty"), cell_style),
-        ])
-    if len(project_rows) == 1:
-        project_rows.append([
-            _paragraph("No source-backed projects available.", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-        ])
-    content.append(_table(
-        project_rows,
-        [width * .23, width * .17, width * .34, width * .26],
-    ))
+    pdf.setStrokeColor(colors.HexColor("#dfe8df"))
+    pdf.setLineWidth(0.8)
+    pdf.line(left, y, page_width - right, y)
+    y -= 8
+    content_bottom = footer_limit + 100
 
-    content.append(_paragraph("Risks and mitigations", heading_style))
-    for risk in report.get("risks") or []:
-        content.extend([
-            _paragraph(
-                f"{risk.get('title', 'Risk')} "
-                f"({str(risk.get('severity', 'unknown')).upper()})",
-                base["Heading3"],
-            ),
-            _paragraph(risk.get("potential_impact"), body_style),
-            _paragraph(
-                f"Verification: {risk.get('verification_action', 'Independent verification required')}",
+    def draw_section(title_text: str, rows: list[str], limit: int) -> None:
+        nonlocal y
+        candidates = [row for row in rows if row]
+        if not candidates:
+            return
+        heading = _draw_paragraph(
+            pdf,
+            escape(title_text),
+            heading_style,
+            left,
+            y,
+            width,
+            content_bottom,
+        )
+        if heading is None:
+            return
+        y = heading - 1
+        drawn = 0
+        for row in candidates[:limit]:
+            next_y = _draw_paragraph(
+                pdf,
+                row,
                 body_style,
-            ),
-            _paragraph(
-                f"Evidence IDs: {', '.join(risk.get('evidence_ids') or []) or 'Not source-cited'}",
-                small_style,
-            ),
-        ])
-    if not report.get("risks"):
-        content.append(_paragraph("No detailed risks were recorded.", body_style))
+                left + 2 * mm,
+                y,
+                width - 2 * mm,
+                content_bottom,
+            )
+            if next_y is None:
+                break
+            y = next_y
+            drawn += 1
+        if not drawn:
+            y += 13
 
-    content.append(_paragraph("Research findings", heading_style))
-    for finding in report.get("findings") or []:
-        content.extend([
-            _paragraph(
-                f"{str(finding.get('category', 'Research')).replace('_', ' ').title()} "
-                f"({finding.get('confidence', 'unknown')} confidence)",
-                base["Heading3"],
-            ),
-            _paragraph(finding.get("finding"), body_style),
-            _paragraph(
-                f"Evidence IDs: {', '.join(finding.get('evidence_ids') or []) or 'Not cited'}",
-                small_style,
-            ),
-        ])
-    if not report.get("findings"):
-        content.append(_paragraph("No supported findings were available.", body_style))
+    overview = _claim_text(brief.get("overview"))
+    if overview:
+        draw_section("Locality overview", [overview], 1)
 
-    content.append(_paragraph("Sources", heading_style))
-    source_rows = [[
-        _paragraph(label, header_style)
-        for label in ("Source", "Publisher / date", "Information used")
-    ]]
-    for item in report.get("sources") or []:
-        source_url = safe_url(item.get("source_url") or item.get("url"))
-        source_title = _text(item.get("title") or "Source")
-        source_reference = _text(
-            item.get("evidence_id") or item.get("category") or "Source"
-        )
-        source = (
-            f"<link href={quoteattr(source_url)} color=\"#246b47\">{source_title}</link>"
-            if source_url
-            else source_title
-        )
-        publisher_date = " | ".join(
-            str(value)
-            for value in (item.get("source_name"), item.get("published_at"))
-            if value
-        ) or "Not identified"
-        source_rows.append([
-            Paragraph(
-                f"{source}<br/>Reference: {source_reference}",
-                cell_style,
-            ),
-            _paragraph(publisher_date, cell_style),
-            _paragraph(item.get("information_used"), cell_style),
-        ])
-    if len(source_rows) == 1:
-        source_rows.append([
-            _paragraph("No source register available.", cell_style),
-            _paragraph("", cell_style),
-            _paragraph("", cell_style),
-        ])
-    content.append(_table(
-        source_rows,
-        [width * .28, width * .22, width * .5],
-    ))
-
-    for title, key in (
-        ("Critical information gaps", "critical_missing_information"),
-        ("Due-diligence checklist", "due_diligence_checklist"),
-    ):
-        content.append(_paragraph(title, heading_style))
-        content.extend(_bullet_items(report.get(key) or [], body_style))
-    content.extend([
-        _paragraph("Disclaimer", heading_style),
-        _paragraph(report.get("disclaimer", "Research assistance only."), small_style),
-    ])
-
-    def draw_footer(canvas, doc):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.HexColor("#697268"))
-        canvas.drawString(16 * mm, 10 * mm, "EstateIQ | Research assistance only")
-        canvas.drawRightString(A4[0] - 16 * mm, 10 * mm, f"Page {doc.page}")
-        canvas.restoreState()
-
-    document.build(
-        content,
-        onFirstPage=draw_footer,
-        onLaterPages=draw_footer,
+    draw_section(
+        "Connectivity",
+        [_claim_text(item) for item in brief.get("connectivity", [])],
+        4,
     )
+
+    development_rows = []
+    for item in brief.get("developments", [])[:3]:
+        if not isinstance(item, dict):
+            continue
+        name = _safe_text(item.get("name", ""))
+        benefit = _safe_text(item.get("benefit", ""))
+        status = str(item.get("status", ""))
+        if name and benefit and status in _ALLOWED_STATUSES:
+            status_label = status.replace("_", " ").title()
+            development_rows.append(
+                f"<b>{name}</b> ({escape(status_label)}): {benefit}"
+            )
+    draw_section("Key developments", development_rows, 3)
+
+    draw_section(
+        "Advantages",
+        [_claim_text(item) for item in brief.get("advantages", [])],
+        3,
+    )
+    draw_section(
+        "Concerns",
+        [_claim_text(item) for item in brief.get("concerns", [])],
+        2,
+    )
+
+    verdict = _safe_text(brief.get("verdict", ""))
+    if verdict:
+        draw_section("Investor view", [f"<b>{verdict}</b>"], 1)
+    investment_view = _claim_text(brief.get("investment_view"))
+    if investment_view:
+        draw_section("Investment view", [investment_view], 1)
+    takeaway = _claim_text(brief.get("final_takeaway"))
+    if takeaway:
+        draw_section("Takeaway", [takeaway], 1)
+
+    sources = []
+    for item in brief.get("sources", [])[:5]:
+        if not isinstance(item, dict):
+            continue
+        source_title = _safe_text(item.get("title", ""))
+        source_url = safe_url(item.get("source_url"))
+        if source_title and source_url:
+            sources.append(
+                f'<link href={quoteattr(source_url)} color="#246b47">'
+                f"{source_title}</link>"
+            )
+    if sources:
+        source_heading = _draw_paragraph(
+            pdf,
+            "Sources",
+            heading_style,
+            left,
+            y,
+            width,
+            footer_limit,
+        )
+        if source_heading is not None:
+            y = source_heading - 1
+            for source in sources:
+                next_y = _draw_paragraph(
+                    pdf, source, source_style, left + 2 * mm, y, width - 2 * mm, footer_limit
+                )
+                if next_y is None:
+                    break
+                y = next_y
+
+    pdf.setStrokeColor(colors.HexColor("#dfe8df"))
+    pdf.line(left, bottom + 11, page_width - right, bottom + 11)
+    pdf.setFillColor(colors.HexColor("#697268"))
+    pdf.setFont("Helvetica", 7)
+    pdf.drawString(left, bottom, "EstateIQ  |  Research assistance only")
+    pdf.showPage()
+    pdf.save()
     return buffer.getvalue()

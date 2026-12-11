@@ -18,9 +18,10 @@ from backend.schemas.price_validation import (
     PriceEvidence,
     PriceValidationReport,
 )
-from backend.schemas.research import EvidenceItem
+from backend.schemas.research import EvidenceItem, ResearchPlan
 from backend.schemas.evidence_quality import EvidenceQuality
 from backend.services.report_validator import validate_and_enrich_report
+from backend.services.report_preparation import prepare_investor_brief
 from backend.services.report_analysis import (
     build_budget_assessments,
     filter_property_price_evidence,
@@ -257,6 +258,27 @@ def _fallback_report(
     return validate_and_enrich_report(report, evidence_items)
 
 
+def _attach_investor_brief(
+    report: ResearchReport,
+    locality: str,
+    city: str,
+    evidence_items: list[EvidenceItem],
+    quality_reports: list[EvidenceQuality],
+    preferences: InvestmentPreferences | None,
+    research_plan: ResearchPlan | None,
+) -> ResearchReport:
+    brief = prepare_investor_brief(
+        report=report,
+        locality=locality,
+        city=city,
+        evidence_items=evidence_items,
+        quality_reports=quality_reports,
+        preferences=preferences,
+        research_plan=research_plan,
+    )
+    return report.model_copy(update={"investor_brief": brief})
+
+
 def generate_research_report(
     locality: str,
     city: str,
@@ -265,6 +287,7 @@ def generate_research_report(
     preferences: InvestmentPreferences | None = None,
     price_validation_report: PriceValidationReport | None = None,
     locality_rankings: list[dict] | None = None,
+    research_plan: ResearchPlan | None = None,
 ) -> ResearchReport:
     property_evidence = filter_property_price_evidence(
         price_validation_report,
@@ -334,7 +357,16 @@ def generate_research_report(
                 ],
             ),
         )
-        return validate_and_enrich_report(report, evidence_items)
+        validated_report = validate_and_enrich_report(report, evidence_items)
+        return _attach_investor_brief(
+            validated_report,
+            locality,
+            city,
+            evidence_items,
+            quality_reports,
+            preferences,
+            research_plan,
+        )
 
     quality_by_id = {
         item.evidence_id: item
@@ -462,15 +494,24 @@ unsupported content.
         report_data["data_gaps"] = list(dict.fromkeys(
             report_data.get("data_gaps", []) + category_gaps
         ))
-        return validate_and_enrich_report(
+        validated_report = validate_and_enrich_report(
             ResearchReport.model_validate(report_data),
             evidence_items,
+        )
+        return _attach_investor_brief(
+            validated_report,
+            locality,
+            city,
+            evidence_items,
+            quality_reports,
+            preferences,
+            research_plan,
         )
     except Exception:
         logger.exception(
             "Report synthesis or validation failed; generating a limited-evidence report."
         )
-        return _fallback_report(
+        fallback_report = _fallback_report(
             locality=locality,
             city=city,
             evidence_items=evidence_items,
@@ -478,4 +519,13 @@ unsupported content.
             preferences=preferences,
             price_validation_report=price_validation_report,
             locality_rankings=locality_rankings,
+        )
+        return _attach_investor_brief(
+            fallback_report,
+            locality,
+            city,
+            evidence_items,
+            quality_reports,
+            preferences,
+            research_plan,
         )

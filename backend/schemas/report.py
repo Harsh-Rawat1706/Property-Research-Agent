@@ -132,6 +132,42 @@ class InfrastructureProject(BaseModel):
     status_conflict: bool = False
 
 
+class BriefDevelopment(BaseModel):
+    name: str
+    status: Literal[
+        "operational",
+        "under_construction",
+        "approved",
+        "proposed",
+        "announced",
+    ]
+    benefit: str
+    evidence_ids: list[str] = Field(min_length=1)
+
+
+class BriefSource(BaseModel):
+    title: str
+    source_url: str
+    evidence_id: str
+
+
+class InvestorBrief(BaseModel):
+    overview: EvidenceClaim | None = None
+    connectivity: list[EvidenceClaim] = Field(default_factory=list)
+    developments: list[BriefDevelopment] = Field(default_factory=list)
+    advantages: list[EvidenceClaim] = Field(default_factory=list)
+    concerns: list[EvidenceClaim] = Field(default_factory=list)
+    verdict: Literal[
+        "WORTH EXPLORING",
+        "PROMISING LOCATION",
+        "COMPARE CAREFULLY",
+        "NOT RECOMMENDED",
+    ] | None = None
+    investment_view: EvidenceClaim | None = None
+    final_takeaway: EvidenceClaim | None = None
+    sources: list[BriefSource] = Field(default_factory=list)
+
+
 class ResearchReport(BaseModel):
 
     locality: str
@@ -155,6 +191,7 @@ class ResearchReport(BaseModel):
     locality_rankings: list[dict[str, Any]] = Field(default_factory=list)
 
     quick_summary: QuickSummary | None = None
+    investor_brief: InvestorBrief | None = None
     locality_overview: list[EvidenceClaim] = Field(default_factory=list)
     budget_assessments: list[BudgetAssessment] = Field(default_factory=list)
     infrastructure_projects: list[InfrastructureProject] = Field(

@@ -57,12 +57,6 @@ def report_generation_node(state: EstateIQState):
 
     preferences = state["preferences"]
 
-    locality = (
-        preferences.preferred_localities[0]
-        if preferences.preferred_localities
-        else "Multiple residential localities"
-    )
-
     city = preferences.preferred_cities[0]
 
     rankings = rank_localities(
@@ -72,6 +66,15 @@ def report_generation_node(state: EstateIQState):
         quality_reports=state["quality_reports"],
     ) if state.get("price_validation_report") and state.get("research_plan") else []
     rankings = rankings[:5]
+    locality = (
+        preferences.preferred_localities[0]
+        if preferences.preferred_localities
+        else (
+            rankings[0]["locality_name"]
+            if rankings
+            else state["research_plan"].tasks[0].locality
+        )
+    )
 
     report = generate_research_report(
         locality=locality,
@@ -81,6 +84,7 @@ def report_generation_node(state: EstateIQState):
         preferences=preferences,
         price_validation_report=state.get("price_validation_report"),
         locality_rankings=rankings,
+        research_plan=state.get("research_plan"),
     )
 
     print("Research report generated successfully!")

@@ -149,6 +149,7 @@ def run_research_pipeline(user_query: str):
         preferences=preferences,
         price_validation_report=price_report,
         locality_rankings=rankings,
+        research_plan=plan,
     )
 
     print("Research report generated!")
