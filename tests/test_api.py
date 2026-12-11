@@ -81,6 +81,7 @@ class FakeGraph:
 class FakeStore:
     def __init__(self):
         self.get_calls = []
+        self.put_calls = []
         self.value = {
             "budget_inr": 6_000_000,
             "preferred_cities": ["Delhi"],
@@ -91,7 +92,13 @@ class FakeStore:
 
     def get(self, namespace, key):
         self.get_calls.append((namespace, key))
+        if self.value is None:
+            return None
         return SimpleNamespace(value=self.value)
+
+    def put(self, namespace, key, value):
+        self.put_calls.append((namespace, key, value))
+        self.value = value
 
 
 class FakeCheckpointer:
@@ -562,6 +569,95 @@ def test_preferences_and_logout_are_authenticated_and_user_scoped(client):
         f"/api/v1/preferences/{uuid4()}",
         headers=_auth(token),
     ).status_code == 404
+
+
+def test_post_preferences_creates_profile_and_rejects_duplicate(client):
+    user = _register(client, "create-prefs@example.com")
+    token = _login(client, "create-prefs@example.com")
+    store = client.app.state.store
+    store.value = None
+    preferences = {
+        "budget_inr": 8_000_000,
+        "preferred_cities": ["Pune"],
+        "preferred_localities": [],
+        "property_type": "apartment",
+        "investment_horizon_years": 5,
+        "risk_tolerance": "medium",
+    }
+
+    response = client.post(
+        "/api/v1/preferences/me",
+        json=preferences,
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "user_id": user["id"],
+        "preferences": preferences,
+    }
+    assert store.value == preferences
+
+    duplicate = client.post(
+        "/api/v1/preferences/me",
+        json=preferences,
+        headers=_auth(token),
+    )
+    assert duplicate.status_code == 409
+
+
+def test_put_preferences_replaces_saved_profile(client):
+    user = _register(client, "update-prefs@example.com")
+    token = _login(client, "update-prefs@example.com")
+    preferences = {
+        "budget_inr": 12_000_000,
+        "preferred_cities": ["Pune"],
+        "preferred_localities": [],
+        "property_type": "independent_house",
+        "investment_horizon_years": 10,
+        "risk_tolerance": "low",
+    }
+
+    response = client.put(
+        "/api/v1/preferences/me",
+        json=preferences,
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "user_id": user["id"],
+        "preferences": preferences,
+    }
+    assert client.app.state.store.value == preferences
+    assert client.app.state.store.put_calls[-1][0] == (
+        "users",
+        user["id"],
+        "investment_preferences",
+    )
+
+
+def test_preference_writes_require_authentication_and_validate_body(client):
+    payload = {
+        "budget_inr": 8_000_000,
+        "preferred_cities": ["Pune"],
+        "preferred_localities": [],
+        "property_type": "apartment",
+        "investment_horizon_years": 5,
+    }
+
+    assert client.post(
+        "/api/v1/preferences/me",
+        json=payload,
+    ).status_code == 401
+    assert client.put(
+        "/api/v1/preferences/me",
+        json={**payload, "property_type": "villa"},
+        headers=_auth(_login(
+            client,
+            _register(client, "invalid-prefs@example.com")["email"],
+        )),
+    ).status_code == 422
 
 
 def test_legacy_research_path_is_also_protected_and_owner_checked(client):

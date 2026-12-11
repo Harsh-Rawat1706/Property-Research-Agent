@@ -52,6 +52,8 @@ expires.
 | `GET` | `/api/v1/research/sessions/{thread_id}` | Yes | Get session and saved research result |
 | `DELETE` | `/api/v1/research/sessions/{thread_id}` | Yes | Delete session and graph checkpoint |
 | `GET` | `/api/v1/preferences/me` | Yes | Get the signed-in user's saved preferences |
+| `POST` | `/api/v1/preferences/me` | Yes | Create the signed-in user's saved preferences |
+| `PUT` | `/api/v1/preferences/me` | Yes | Replace the signed-in user's saved preferences |
 | `GET` | `/api/v1/preferences/{user_id}` | Yes | Get preferences if `user_id` is the caller |
 | `POST` | `/api/v1/research` | Yes | Legacy: run research using a supplied `thread_id` |
 | `POST` | `/api/v1/research/{thread_id}/resume` | Yes | Legacy resume path |
@@ -391,6 +393,34 @@ Requires a bearer token. Returns the caller's saved preferences:
 
 Preferences may not exist until the research workflow has collected and saved
 them; in that case the endpoint returns `404`.
+
+### `POST /api/v1/preferences/me`
+
+Requires a bearer token. Creates the caller's saved preferences when none
+exist. The request body is a complete preference object:
+
+```json
+{
+  "budget_inr": 8000000,
+  "preferred_cities": ["Pune"],
+  "preferred_localities": [],
+  "property_type": "apartment",
+  "investment_horizon_years": 5,
+  "risk_tolerance": "medium"
+}
+```
+
+Returns `201 Created` with the saved preferences. If preferences already
+exist, returns `409 Conflict`; use `PUT` to replace them.
+
+### `PUT /api/v1/preferences/me`
+
+Requires a bearer token. Replaces the caller's saved preference profile. Send
+the complete preference object shown above; omitted optional fields use their
+schema defaults, so `preferred_localities` defaults to an empty list and
+`risk_tolerance` defaults to `medium`. This is useful for updating preferences
+after a research session. It affects saved preferences used by future research;
+it does not rerun or alter an already completed report.
 
 ### `GET /api/v1/preferences/{user_id}`
 

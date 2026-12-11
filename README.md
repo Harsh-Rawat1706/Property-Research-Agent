@@ -167,6 +167,10 @@ authentication, error handling, and Render/CORS setup, see
   and its graph checkpoints.
 - `GET /api/v1/preferences/me` — read the authenticated user's saved
   preferences.
+- `POST /api/v1/preferences/me` — create the authenticated user's saved
+  preferences.
+- `PUT /api/v1/preferences/me` — replace the authenticated user's saved
+  preferences for future research.
 
 ### Register and log in
 
