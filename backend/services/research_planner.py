@@ -17,14 +17,8 @@ def create_research_plan(
     tasks = []
     task_number = 1
 
-    # Explicit user-provided localities apply to each selected city;
-    # discovered candidates retain their source city association.
-    if preferences.preferred_localities:
-        localities_by_city = {
-            city.casefold(): preferences.preferred_localities
-            for city in preferences.preferred_cities
-        }
-    elif locality_candidates:
+    # Candidate city associations come from locality verification/discovery.
+    if locality_candidates is not None:
         allowed_cities = {
             city.casefold()
             for city in preferences.preferred_cities
@@ -37,6 +31,11 @@ def create_research_plan(
             localities_by_city.setdefault(city_key, []).append(
                 candidate.locality_name
             )
+    elif preferences.preferred_localities:
+        localities_by_city = {
+            city.casefold(): preferences.preferred_localities
+            for city in preferences.preferred_cities
+        }
     else:
         localities_by_city = {
             city.casefold(): discovered_localities or []
@@ -59,6 +58,7 @@ def create_research_plan(
     # Generate three research tasks for each city/locality pair.
     for city in preferences.preferred_cities:
         localities = localities_by_city.get(city.casefold(), [])
+        property_type = preferences.property_type.replace("_", " ")
 
         for locality in localities:
 
@@ -70,13 +70,13 @@ def create_research_plan(
                     locality=locality,
                     city=city,
                     objective=(
-                        "Research residential property prices, "
+                        f"Research {property_type} prices, "
                         "price trends, rental demand and developments. "
                         "Evaluate affordability against the user's budget."
                     ),
                     search_query=(
-                        f"{preferences.property_type} property prices, "
-                        f"residential market trends and rental demand "
+                        f"{property_type} prices, property market trends "
+                        f"and rental demand "
                         f"in {locality}, {city}. "
                         f"Investment budget: INR {preferences.budget_inr}. "
                         f"Investment horizon: "

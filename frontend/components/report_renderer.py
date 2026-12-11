@@ -1,4 +1,5 @@
 from html import escape
+from pathlib import Path
 from urllib.parse import urlparse
 
 import streamlit.components.v1 as components
@@ -13,7 +14,7 @@ def safe_url(value: str | None) -> str | None:
     return parsed.geturl()
 
 
-def _cards(preferences: dict, report: dict) -> str:
+def _cards(preferences: dict) -> str:
     budget = preferences.get("budget_inr")
     budget_text = "Not available"
     if isinstance(budget, (int, float)):
@@ -35,9 +36,8 @@ def _cards(preferences: dict, report: dict) -> str:
     )
 
 
-def render_report(report: dict, preferences: dict | None = None, research: dict | None = None):
+def render_report(report: dict, preferences: dict | None = None):
     preferences = preferences or report.get("investment_profile") or {}
-    research = research or {}
     verdict = escape(str(report.get("verdict") or "INSUFFICIENT DATA"))
     investment_recommendation = escape(
         str(report.get("investment_recommendation") or "INSUFFICIENT_DATA")
@@ -60,6 +60,71 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
         f"<li>{escape(str(item))}</li>"
         for item in report.get("critical_missing_information") or report.get("data_gaps") or []
     )
+
+    def claim_list(items: list[dict], empty: str) -> str:
+        if not items:
+            return f"<li>{escape(empty)}</li>"
+        return "".join(
+            "<li>"
+            f"{escape(str(item.get('text') or ''))}"
+            f"<span class='citation'>Evidence: {escape(', '.join(item.get('evidence_ids') or []) or 'not cited')}</span>"
+            "</li>"
+            for item in items
+        )
+
+    quick_summary = report.get("quick_summary") or {}
+    summary_sections = "".join(
+        f"<div><h4>{escape(label)}</h4><ul>{claim_list(quick_summary.get(key) or [], empty)}</ul></div>"
+        for label, key, empty in (
+            ("Promising", "promising", "No source-backed positives were identified."),
+            ("Needs attention", "needs_attention", "No source-backed concerns were identified."),
+        )
+    )
+    unknown_items = "".join(
+        f"<li>{escape(str(item))}</li>"
+        for item in quick_summary.get("unknown") or []
+    )
+    next_steps = "".join(
+        f"<li>{escape(str(item))}</li>"
+        for item in quick_summary.get("next_steps") or []
+    )
+
+    claim_sections = "".join(
+        f"<section><h3>{escape(title)}</h3><ul>{claim_list(report.get(key) or [], empty)}</ul></section>"
+        for title, key, empty in (
+            ("Locality overview", "locality_overview", "No source-backed locality overview is available."),
+            ("Advantages", "advantages", "No supported advantages were identified."),
+            ("Disadvantages", "disadvantages", "No supported disadvantages were identified."),
+            ("Investment factors", "investment_potential", "No source-backed investment factors were identified."),
+        )
+    )
+
+    budget_rows = ""
+    for item in report.get("budget_assessments") or []:
+        budget_rows += (
+            "<tr>"
+            f"<td>{escape(str(item.get('locality_name') or 'Unknown'))}</td>"
+            f"<td>{escape(str(item.get('property_type') or 'Not available').replace('_', ' ').title())}</td>"
+            f"<td>{escape(str(item.get('status') or 'INSUFFICIENT_DATA').replace('_', ' '))}</td>"
+            f"<td>{escape(str(item.get('explanation') or 'Not available'))}</td>"
+            "</tr>"
+        )
+
+    project_rows = ""
+    for item in report.get("infrastructure_projects") or []:
+        status_text = str(item.get("status") or "unknown").replace("_", " ").title()
+        if item.get("status_conflict"):
+            status_text += " (conflicting reports)"
+        project_rows += (
+            "<tr>"
+            f"<td><strong>{escape(str(item.get('name') or 'Project'))}</strong>"
+            f"<span class='citation'>Evidence: {escape(', '.join(item.get('evidence_ids') or []) or 'not cited')}</span></td>"
+            f"<td>{escape(status_text)}</td>"
+            f"<td>{escape(str(item.get('location') or 'Not available'))}</td>"
+            f"<td>{escape(str(item.get('relevance') or 'Not available'))}</td>"
+            f"<td>{escape(str(item.get('uncertainty') or ''))}</td>"
+            "</tr>"
+        )
 
     ranking_rows = ""
     for item in report.get("locality_rankings") or []:
@@ -89,7 +154,7 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
             f"<td>{escape(str(item.get('locality_name', 'Unknown')))}</td>"
             f"<td>{escape(str(item.get('price_text', 'Not available')))}</td>"
             f"<td>{escape(str(item.get('property_type') or 'Not available'))}</td>"
-            f"<td>{escape(str(item.get('area_sqft') or 'Not available'))}</td>"
+            f"<td>{escape(str(item.get('area_text') or item.get('area_sqft') or 'Not available'))}</td>"
             f"<td>{source}</td>"
             "</tr>"
         )
@@ -103,25 +168,8 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
             f"<td><span class='risk {escape(str(risk.get('severity', 'unknown')))}'>{escape(str(risk.get('severity', 'unknown')).upper())}</span></td>"
             f"<td>{escape(str(risk.get('potential_impact', 'Not available')))}</td>"
             f"<td>{escape(str(risk.get('verification_action', 'Independent verification required')))}</td>"
+            f"<td>{escape(', '.join(risk.get('evidence_ids') or []) or 'Not source-cited')}</td>"
             "</tr>"
-        )
-
-    scenario_cards = ""
-    for scenario in report.get("scenarios") or []:
-        assumptions = "".join(
-            f"<li>{escape(str(item))}</li>"
-            for item in scenario.get("assumptions") or []
-        )
-        limitations = "".join(
-            f"<li>{escape(str(item))}</li>"
-            for item in scenario.get("limitations") or []
-        )
-        scenario_cards += (
-            '<div class="scenario-card">'
-            f"<h4>{escape(str(scenario.get('label') or scenario.get('name')).title())}</h4>"
-            f"<strong>Assumptions</strong><ul>{assumptions}</ul>"
-            f"<strong>Limitations</strong><ul>{limitations}</ul>"
-            "</div>"
         )
 
     source_rows = ""
@@ -132,11 +180,13 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
             f"{escape(str(source.get('title') or source.get('source_name') or 'Source'))}</a>"
             if url else escape(str(source.get("title") or "Source unavailable"))
         )
+        reference = source.get("evidence_id") or source.get("category") or "Source"
         source_rows += (
             "<tr>"
-            f"<td>{link}</td>"
+            f"<td>{link}<span class='citation'>Reference: {escape(str(reference))}</span></td>"
             f"<td>{escape(str(source.get('source_name') or 'Not identified'))}</td>"
             f"<td>{escape(str(source.get('published_at') or 'Not available'))}</td>"
+            f"<td>{escape(str(source.get('information_used') or 'Not available'))}</td>"
             "</tr>"
         )
 
@@ -147,7 +197,7 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
     summary = escape(str(report.get("executive_summary") or "No executive summary is available."))
     disclaimer = escape(str(report.get("disclaimer") or "Research assistance only; not certified financial or legal advice."))
 
-    css_path = __import__("pathlib").Path(__file__).resolve().parents[1] / "styles" / "report.css"
+    css_path = Path(__file__).resolve().parents[1] / "styles" / "report.css"
     css = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
 
     html = f"""<!doctype html>
@@ -158,7 +208,7 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
     <div><div class="brand">ESTATEIQ / RESEARCH INTELLIGENCE</div><h1>{title}</h1><p>{city}, India</p></div>
     <div class="cover-meta"><span>REPORT STATUS</span><strong>{status}</strong><span>REPORT ID</span><code>{escape(str(report.get('report_id') or 'Not available'))}</code></div>
   </header>
-  <section class="snapshot">{_cards(preferences, report)}</section>
+  <section class="snapshot">{_cards(preferences)}</section>
   <section class="verdict">
     <div>
       <span>EXECUTIVE INVESTMENT VERDICT</span>
@@ -173,6 +223,21 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
   </section>
   <section><h3>Why this verdict was assigned</h3><ul>{reasons}</ul></section>
   <section><h3>Critical missing information</h3><ul>{missing or '<li>No additional data gaps were recorded.</li>'}</ul></section>
+  <section class="quick-summary"><h3>Quick summary</h3>
+    <div class="summary-grid">{summary_sections}</div>
+    <div class="summary-grid">
+      <div><h4>What remains unknown</h4><ul>{unknown_items or '<li>No additional unknowns recorded.</li>'}</ul></div>
+      <div><h4>Suggested next steps</h4><ul>{next_steps or '<li>Complete independent property due diligence.</li>'}</ul></div>
+    </div>
+  </section>
+  {claim_sections}
+  <section><h3>Budget assessment</h3>
+    <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Property type</th><th>Status</th><th>Explanation</th></tr></thead><tbody>{budget_rows or '<tr><td colspan="4">No property-type-matched budget assessment available.</td></tr>'}</tbody></table></div>
+    <p class="note">Asking-price evidence is not a registered transaction price or a guarantee of current availability.</p>
+  </section>
+  <section><h3>Infrastructure projects</h3>
+    <div class="table-wrap"><table><thead><tr><th>Project</th><th>Reported status</th><th>Location</th><th>Relevance</th><th>Uncertainty</th></tr></thead><tbody>{project_rows or '<tr><td colspan="5">No source-backed infrastructure projects were available.</td></tr>'}</tbody></table></div>
+  </section>
   <section><h3>Locality ranking</h3>
     <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Overall</th><th>Budget</th><th>Infrastructure evidence</th><th>Connectivity evidence</th><th>Completeness</th></tr></thead><tbody>{ranking_rows or '<tr><td colspan="6">No ranking data available.</td></tr>'}</tbody></table></div>
   </section>
@@ -180,15 +245,14 @@ def render_report(report: dict, preferences: dict | None = None, research: dict 
     <div class="table-wrap"><table><thead><tr><th>Locality</th><th>Price evidence</th><th>Property type</th><th>Area</th><th>Source</th></tr></thead><tbody>{listing_rows or '<tr><td colspan="5">No verified listing evidence available.</td></tr>'}</tbody></table></div>
   </section>
   <section><h3>Risk assessment</h3>
-    <div class="table-wrap"><table><thead><tr><th>Risk</th><th>Category</th><th>Severity</th><th>Potential impact</th><th>Verification</th></tr></thead><tbody>{risk_rows or '<tr><td colspan="5">No detailed risks were recorded.</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>Risk</th><th>Category</th><th>Severity</th><th>Potential impact</th><th>Verification</th><th>Evidence IDs</th></tr></thead><tbody>{risk_rows or '<tr><td colspan="6">No detailed risks were recorded.</td></tr>'}</tbody></table></div>
   </section>
-  <section><h3>Analytical scenarios</h3><div class="scenario-grid">{scenario_cards or '<p>No scenarios available.</p>'}</div></section>
   <section><h3>Due-diligence checklist</h3><ul class="checklist">{checklist or '<li>Complete independent property and locality verification.</li>'}</ul></section>
   <section><h3>Sources and evidence register</h3>
-    <div class="table-wrap"><table><thead><tr><th>Source</th><th>Publisher</th><th>Publication date</th></tr></thead><tbody>{source_rows or '<tr><td colspan="3">No source register is available.</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>Source</th><th>Publisher</th><th>Publication date</th><th>Information used</th></tr></thead><tbody>{source_rows or '<tr><td colspan="4">No source register is available.</td></tr>'}</tbody></table></div>
   </section>
   <footer><p>{disclaimer}</p><button onclick="window.print()">Print report</button></footer>
 </main>
 </body></html>"""
 
-    components.html(html, height=1100, scrolling=True)
+    components.html(html, height=1600, scrolling=True)

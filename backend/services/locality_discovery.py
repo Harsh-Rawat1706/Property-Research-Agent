@@ -1086,3 +1086,46 @@ def discover_localities(
         city=", ".join(preferences.preferred_cities),
         candidates=final_candidates,
     )
+
+
+def verify_requested_localities(
+    preferences: InvestmentPreferences,
+) -> tuple[list[LocalityCandidate], list[str]]:
+    """Verify each requested locality against residential sources in its city."""
+    verified_candidates: list[LocalityCandidate] = []
+    unverified_localities: list[str] = []
+
+    for locality in preferences.preferred_localities:
+        matched_cities = 0
+
+        for city in preferences.preferred_cities:
+            candidate = LocalityCandidate(
+                locality_name=locality,
+                city=city,
+                reason="Locality supplied by the user.",
+                evidence_urls=[],
+            )
+            sources = _search_sources(
+                build_candidate_listing_query(candidate, preferences),
+                "requested_locality",
+                "general",
+                city,
+            )
+            candidate.evidence_urls = [
+                source["url"]
+                for source in sources.values()
+                if isinstance(source.get("url"), str)
+            ]
+            accepted = validate_candidates(
+                [candidate],
+                city,
+                sources,
+            )
+            if accepted:
+                verified_candidates.extend(accepted)
+                matched_cities += 1
+
+        if not matched_cities:
+            unverified_localities.append(locality)
+
+    return _merge_extracted_candidates(verified_candidates), unverified_localities

@@ -103,15 +103,16 @@ def research_property_market(
     """
 
     query = search_query or f"""
-    Residential apartment property market in {locality}, {city}, India.
+    Residential property market in {locality}, {city}, India.
 
     Research:
     - Current residential property prices
-    - 1 BHK and 2 BHK apartment sale listings
+    - Current sale listings with the exact property type and asking price
     - Historical property price trends
     - Rental demand and rental yields
     - New residential developments
 
+    Do not substitute another property category for the user's request.
     Prefer locality-specific property listings and reports.
     """
 

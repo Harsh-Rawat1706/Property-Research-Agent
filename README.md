@@ -42,8 +42,9 @@ tests/          Unit and API tests
   the existing price and evidence-quality reports. Missing components remain
   `None` and make the score provisional. The LangGraph report node calculates
   the ranking and stores it with the generated report.
-- `backend/services/report_generator.py`: builds a structured report, preserves
-  source references, and validates cited evidence IDs and categories.
+- `backend/services/report_generator.py`: builds a structured investor report,
+  filters property-price evidence by the requested property type, preserves
+  source references, and validates supported claims and citations.
 - `backend/services/authentication.py`: Argon2 password hashing and signed,
   expiring JWT access tokens.
 - `backend/db/models.py`: SQLAlchemy `User` and `ResearchSession` models. The
@@ -139,7 +140,8 @@ streamlit run frontend/app.py
 ```
 
 Open `http://localhost:8501`. The frontend reads `API_BASE_URL` from
-`frontend/.env` and defaults to `http://localhost:8000`.
+`frontend/.env` and defaults to `http://localhost:8000`. Research reports
+include a Streamlit PDF download; the research API itself returns JSON.
 
 ## API endpoints
 

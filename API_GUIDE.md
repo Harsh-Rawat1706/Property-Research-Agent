@@ -278,6 +278,16 @@ The response fields are:
 | `report` | Structured report when available, otherwise `null` |
 | `errors` | Non-fatal workflow warnings; may include `"One or more research tasks failed."` |
 
+If the query names one or more localities, the workflow searches for
+residential evidence that places each locality in the requested city before
+price validation and research. If a locality cannot be verified, the session
+asks the user to correct it or say they have no locality preference. If no
+locality is specified, the workflow discovers and researches candidates in the
+requested city, then returns the five highest-scoring localities. The existing
+score requires research evidence, so candidates are researched before the
+final top five are selected. A new query without a locality does not reuse an
+older saved locality.
+
 Preference data can include `budget_inr`, `preferred_cities`,
 `preferred_localities`, `property_type`, `investment_horizon_years`, and
 `risk_tolerance`. Property types are `apartment`, `independent_house`, `plot`,
@@ -355,7 +365,17 @@ shown by the API model.
 The report is structured JSON and may contain `locality`, `city`,
 `executive_summary`, `findings`, `risks`, `recommendations`, `sources`,
 `locality_rankings`, `budget_compatibility`, `evidence_quality`, and
-`due_diligence_checklist`, among other fields. Some report fields include
+`due_diligence_checklist`, as well as `quick_summary`, `locality_overview`,
+`budget_assessments`, `infrastructure_projects`, `advantages`,
+`disadvantages`, and `investment_potential`. Claims in these narrative
+sections include evidence IDs; unsupported claims are omitted by the report
+validator. Budget assessments are recalculated using source-linked asking
+prices for the selected property type, so apartment and independent-house
+evidence are not mixed. Missing or conflicting evidence is reported as a gap
+or unknown status, not as a verified conclusion.
+
+The report remains a JSON API response. The Streamlit report page separately
+offers a PDF download; there is no PDF API endpoint. Some report fields include
 their own status/verdict values; use the OpenAPI schema for the complete
 field-level contract.
 

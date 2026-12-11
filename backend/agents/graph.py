@@ -32,6 +32,12 @@ def route_after_completeness(state: EstateIQState):
     return "incomplete"
 
 
+def route_after_locality_discovery(state: EstateIQState) -> str:
+    if state.get("status") == "locality_needs_clarification":
+        return "clarify_locality"
+    return "validate_prices"
+
+
 def route_after_price_validation(state: EstateIQState) -> str:
     report = state.get("price_validation_report")
     if report is not None and report.results:
@@ -125,9 +131,13 @@ builder.add_edge(
     "preference_extraction",
 )
 
-builder.add_edge(
+builder.add_conditional_edges(
     "locality_discovery",
-    "price_validation",
+    route_after_locality_discovery,
+    {
+        "clarify_locality": "clarification",
+        "validate_prices": "price_validation",
+    },
 )
 
 builder.add_conditional_edges(

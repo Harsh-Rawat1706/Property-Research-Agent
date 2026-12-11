@@ -20,6 +20,13 @@ _BUDGET_CONTEXT = re.compile(
     r"\b(?:budget|invest(?:ment)?|spend|purchase|buy|maximum|up to|worth)\b",
     re.IGNORECASE,
 )
+_NO_LOCALITY_PREFERENCE = re.compile(
+    r"\bno\s+(?:(?:specific|preferred)\s+)?localit(?:y|ies)\b"
+    r"|\b(?:do not|don't|dont)\s+have\s+"
+    r"(?:(?:a|any)\s+)?(?:(?:specific|preferred)\s+)?localit(?:y|ies)\b"
+    r"|\bno\s+localit(?:y|ies)\s+preference\b",
+    re.IGNORECASE,
+)
 
 
 def parse_budget_inr(user_query: str) -> int | None:
@@ -68,6 +75,8 @@ def extract_preferences(user_query: str):
     5. Never invent missing preferences.
     6. If a field is unavailable, return null.
     7. Property type must match the allowed schema values.
+    8. If the user explicitly says they have no locality preference,
+       return an empty list for preferred_localities.
     """
 
     result = structured_llm.invoke([
@@ -85,5 +94,8 @@ def extract_preferences(user_query: str):
     parsed_budget = parse_budget_inr(user_query)
     if parsed_budget is not None and result.budget_inr != parsed_budget:
         result = result.model_copy(update={"budget_inr": parsed_budget})
+
+    if _NO_LOCALITY_PREFERENCE.search(user_query):
+        result = result.model_copy(update={"preferred_localities": []})
 
     return result

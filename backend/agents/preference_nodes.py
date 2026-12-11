@@ -89,6 +89,8 @@ def preference_extraction_node(state: EstateIQState):
     new_preferences = extracted.model_dump(
         exclude_none=True
     )
+    if not previous_preferences and extracted.preferred_localities is None:
+        new_preferences["preferred_localities"] = []
 
     # 6. Merge all three sources
     merged_preferences = {
@@ -161,7 +163,10 @@ def clarification_node(state: EstateIQState):
     missing_fields = state["missing_fields"]
 
     answer = interrupt({
-        "message": "Please provide the missing investment preferences.",
+        "message": (
+            state.get("clarification_message")
+            or "Please provide the missing investment preferences."
+        ),
         "missing_fields": missing_fields
     })
 
@@ -169,6 +174,7 @@ def clarification_node(state: EstateIQState):
 
     return {
         "clarification_answer": answer,
+        "clarification_message": None,
         "messages": [
             HumanMessage(content=str(answer))
         ]

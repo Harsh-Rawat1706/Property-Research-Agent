@@ -71,6 +71,7 @@ def report_generation_node(state: EstateIQState):
         evidence_items=state["evidence_items"],
         quality_reports=state["quality_reports"],
     ) if state.get("price_validation_report") and state.get("research_plan") else []
+    rankings = rankings[:5]
 
     report = generate_research_report(
         locality=locality,

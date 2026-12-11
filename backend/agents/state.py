@@ -35,6 +35,7 @@ class EstateIQState(TypedDict, total=False):
     
     # Workflow status
     status: str
+    clarification_message: str | None
 
     # Research planning and execution
     research_plan: ResearchPlan

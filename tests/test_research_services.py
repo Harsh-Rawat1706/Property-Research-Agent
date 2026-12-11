@@ -8,10 +8,13 @@ from backend.schemas.research import (
     ResearchTask,
     ResearchResult,
 )
+from backend.schemas.locality import LocalityCandidate
+from backend.schemas.preferences import InvestmentPreferences
 from backend.schemas.report import ResearchFinding, ResearchReport
 from backend.services import evidence_quality, report_generator
 from backend.services.research_aggregator import aggregate_research
 from backend.services import research_executor
+from backend.services.research_planner import create_research_plan
 from backend.tools import research_tools
 
 
@@ -51,6 +54,29 @@ def test_executor_passes_the_planned_search_query(monkeypatch) -> None:
 
     assert results[0].status == "success"
     assert received["search_query"] == "the planned query must be used"
+
+
+def test_research_plan_uses_verified_city_for_explicit_localities() -> None:
+    preferences = InvestmentPreferences(
+        budget_inr=6_000_000,
+        preferred_cities=["Pune", "Mumbai"],
+        preferred_localities=["Kothrud"],
+        property_type="apartment",
+        investment_horizon_years=7,
+        risk_tolerance="medium",
+    )
+    plan = create_research_plan(
+        preferences,
+        locality_candidates=[
+            LocalityCandidate(
+                locality_name="Kothrud",
+                city="Pune",
+                reason="Verified in Pune.",
+            ),
+        ],
+    )
+
+    assert {task.city for task in plan.tasks} == {"Pune"}
 
 
 def test_aggregator_preserves_source_name_and_publication_date() -> None:
@@ -182,7 +208,7 @@ def test_report_validation_downgrades_unsupported_confidence(monkeypatch) -> Non
 
     assert report.findings[0].confidence == "low"
     assert report.findings[0].infrastructure_status == "unknown"
-    assert report.sources[0]["source_url"] == "https://example.com/project"
+    assert report.sources[0].source_url == "https://example.com/project"
 
 
 def test_report_without_evidence_does_not_call_llm(monkeypatch) -> None:

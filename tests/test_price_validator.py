@@ -3,6 +3,8 @@ import os
 
 os.environ.setdefault("GROQ_API_KEY", "unit-test-key")
 
+import pytest
+
 from backend.schemas.locality import LocalityCandidate
 from backend.schemas.price_validation import (
     PriceEvidence,
@@ -420,4 +422,90 @@ def test_classifier_requires_locality_bhk_property_and_listing_context() -> None
         [incomplete],
     )
 
+    assert result.status == "INSUFFICIENT_DATA"
+
+
+@pytest.mark.parametrize(
+    ("property_type", "listing_text", "expected_area"),
+    [
+        (
+            "apartment",
+            "2 BHK apartment for sale in Uttam Nagar, Delhi, "
+            "1,000 sqft, asking price ₹50 lakh.",
+            "1,000 sqft",
+        ),
+        (
+            "independent_house",
+            "Independent house for sale in Uttam Nagar, Delhi, "
+            "1,500 sqft, asking price ₹50 lakh.",
+            "1,500 sqft",
+        ),
+        (
+            "plot",
+            "Residential plot for sale in Uttam Nagar, Delhi, "
+            "100 sq yd, asking price ₹50 lakh.",
+            "100 sq yd",
+        ),
+        (
+            "commercial",
+            "Commercial shop for sale in Uttam Nagar, Delhi, "
+            "500 sqft, asking price ₹50 lakh.",
+            "500 sqft",
+        ),
+    ],
+)
+def test_price_evidence_matches_selected_property_type_and_area(
+    property_type: str,
+    listing_text: str,
+    expected_area: str,
+) -> None:
+    source = _source(listing_text, title="Property listing")
+    evidence = price_service.extract_price_evidence(
+        LOCALITY,
+        CITY,
+        [source],
+        property_type,
+    )
+    verified = price_service.validate_price_evidence(
+        evidence,
+        [source],
+        LOCALITY,
+        CITY,
+        property_type,
+    )
+    result = price_service.classify_locality(
+        LOCALITY,
+        CITY,
+        6_000_000,
+        verified,
+        property_type=property_type,
+    )
+
+    assert len(verified) == 1
+    assert verified[0].property_type == property_type
+    assert verified[0].area_text == expected_area
+    assert result.status == "WITHIN_BUDGET"
+
+
+def test_apartment_listing_cannot_validate_independent_house_budget() -> None:
+    apartment_source = _source(
+        "2 BHK apartment for sale in Uttam Nagar, Delhi, "
+        "asking price ₹50 lakh."
+    )
+
+    evidence = price_service.extract_price_evidence(
+        LOCALITY,
+        CITY,
+        [apartment_source],
+        "independent_house",
+    )
+    result = price_service.classify_locality(
+        LOCALITY,
+        CITY,
+        6_000_000,
+        evidence,
+        property_type="independent_house",
+    )
+
+    assert evidence == []
     assert result.status == "INSUFFICIENT_DATA"

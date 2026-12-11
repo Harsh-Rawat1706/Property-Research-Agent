@@ -1,10 +1,13 @@
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
+from backend.agents import post_research_nodes
 from backend.schemas.evidence_quality import EvidenceQuality
 from backend.schemas.price_validation import (
     LocalityPriceValidation,
     PriceValidationReport,
 )
+from backend.schemas.preferences import InvestmentPreferences
 from backend.schemas.research import (
     EvidenceItem,
     ResearchPlan,
@@ -151,3 +154,48 @@ def test_missing_evidence_and_insufficient_budget_data_are_flagged() -> None:
         "connectivity",
         "evidence_quality",
     }
+
+
+def test_report_generation_returns_only_top_five_ranked_localities(
+    monkeypatch,
+) -> None:
+    rankings = [
+        {"locality_name": f"Locality {index}", "score": 100 - index}
+        for index in range(7)
+    ]
+    captured = {}
+    monkeypatch.setattr(
+        post_research_nodes,
+        "rank_localities",
+        lambda **kwargs: rankings,
+    )
+
+    def fake_generate_report(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(executive_summary="Top localities.")
+
+    monkeypatch.setattr(
+        post_research_nodes,
+        "generate_research_report",
+        fake_generate_report,
+    )
+    preferences = InvestmentPreferences(
+        budget_inr=6_000_000,
+        preferred_cities=["Pune"],
+        preferred_localities=[],
+        property_type="apartment",
+        investment_horizon_years=7,
+        risk_tolerance="medium",
+    )
+
+    result = post_research_nodes.report_generation_node({
+        "preferences": preferences,
+        "price_validation_report": object(),
+        "research_plan": object(),
+        "evidence_items": [],
+        "quality_reports": [],
+        "research_results": [],
+    })
+
+    assert result["locality_rankings"] == rankings[:5]
+    assert captured["locality_rankings"] == rankings[:5]

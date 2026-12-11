@@ -41,3 +41,23 @@ def test_explicit_budget_corrects_structured_extraction(monkeypatch) -> None:
     )
 
     assert result.budget_inr == 6_000_000
+
+
+def test_explicitly_no_locality_clears_extracted_localities(monkeypatch) -> None:
+    class StubLLM:
+        def invoke(self, messages):
+            return PreferenceExtraction(
+                preferred_localities=["Rohini Sector 22"]
+            )
+
+    monkeypatch.setattr(
+        preference_extractor,
+        "structured_llm",
+        StubLLM(),
+    )
+
+    result = preference_extractor.extract_preferences(
+        "I have no preferred locality; find areas in Pune."
+    )
+
+    assert result.preferred_localities == []

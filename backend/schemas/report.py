@@ -10,6 +10,51 @@ from backend.schemas.price_validation import (
 )
 
 
+class EvidenceClaim(BaseModel):
+    text: str
+    evidence_ids: list[str] = Field(min_length=1)
+    confidence: Literal["high", "medium", "low"] = "low"
+    limitations: list[str] = Field(default_factory=list)
+
+
+class QuickSummary(BaseModel):
+    promising: list[EvidenceClaim] = Field(default_factory=list)
+    needs_attention: list[EvidenceClaim] = Field(default_factory=list)
+    unknown: list[str] = Field(default_factory=list)
+    next_steps: list[str] = Field(default_factory=list)
+
+
+class BudgetAssessment(BaseModel):
+    locality_name: str
+    city: str
+    property_type: str
+    budget_inr: int
+    status: Literal[
+        "WITHIN_BUDGET",
+        "POTENTIALLY_WITHIN_BUDGET",
+        "ABOVE_BUDGET",
+        "INSUFFICIENT_DATA",
+    ]
+    explanation: str
+    comparable_listing_count: int = Field(default=0, ge=0)
+    source_urls: list[str] = Field(default_factory=list)
+
+
+class ReportSource(BaseModel):
+    evidence_id: str | None = None
+    title: str = "Source"
+    source_name: str | None = None
+    source_url: str = ""
+    published_at: str | None = None
+    information_used: str = ""
+    category: Literal[
+        "government_official",
+        "property_listing",
+        "market_research",
+        "other",
+    ] = "other"
+
+
 class ResearchFinding(BaseModel):
 
     category: Literal[
@@ -57,6 +102,7 @@ class ReportRisk(BaseModel):
     evidence: str = ""
     potential_impact: str = ""
     verification_action: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
 
 
 class ScenarioAnalysis(BaseModel):
@@ -82,6 +128,8 @@ class InfrastructureProject(BaseModel):
     source_url: str | None = None
     publication_date: str | None = None
     uncertainty: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+    status_conflict: bool = False
 
 
 class ResearchReport(BaseModel):
@@ -106,6 +154,16 @@ class ResearchReport(BaseModel):
 
     locality_rankings: list[dict[str, Any]] = Field(default_factory=list)
 
+    quick_summary: QuickSummary | None = None
+    locality_overview: list[EvidenceClaim] = Field(default_factory=list)
+    budget_assessments: list[BudgetAssessment] = Field(default_factory=list)
+    infrastructure_projects: list[InfrastructureProject] = Field(
+        default_factory=list
+    )
+    advantages: list[EvidenceClaim] = Field(default_factory=list)
+    disadvantages: list[EvidenceClaim] = Field(default_factory=list)
+    investment_potential: list[EvidenceClaim] = Field(default_factory=list)
+
     property_listing_evidence: list[PriceEvidence] = Field(
         default_factory=list
     )
@@ -126,7 +184,7 @@ class ResearchReport(BaseModel):
 
     recommendations: list[str] = Field(default_factory=list)
 
-    sources: list[dict[str, Any]] = Field(default_factory=list)
+    sources: list[ReportSource] = Field(default_factory=list)
 
     report_id: str = ""
     generated_at: str = ""
@@ -135,6 +193,7 @@ class ResearchReport(BaseModel):
         "provisional",
         "insufficient_data",
     ] = "provisional"
+    synthesis_status: Literal["complete", "limited_evidence"] = "complete"
     verdict: Literal[
         "PROMISING OPPORTUNITY",
         "CONDITIONAL OPPORTUNITY",

@@ -51,5 +51,46 @@ def test_preference_nodes_merge_and_save_preferences(monkeypatch):
     ]["budget_inr"] == 6_000_000
 
 
+def test_new_query_without_locality_does_not_reuse_saved_locality(
+    monkeypatch,
+):
+    class FakeStore:
+        def __init__(self):
+            self.values = {
+                (("users", "test-user", "investment_preferences"), "profile"): {
+                    "budget_inr": 6_000_000,
+                    "preferred_cities": ["Delhi"],
+                    "preferred_localities": ["Rohini Sector 22"],
+                    "property_type": "apartment",
+                    "investment_horizon_years": 7,
+                    "risk_tolerance": "medium",
+                }
+            }
+
+        def get(self, namespace, key):
+            value = self.values.get((namespace, key))
+            return type("MemoryItem", (), {"value": value})() if value else None
+
+    monkeypatch.setattr(preference_nodes, "get_store", lambda: FakeStore())
+    monkeypatch.setattr(
+        preference_nodes,
+        "extract_preferences",
+        lambda query: PreferenceExtraction(
+            budget_inr=8_000_000,
+            preferred_cities=["Pune"],
+            property_type="apartment",
+            investment_horizon_years=5,
+        ),
+    )
+
+    result = preference_extraction_node({
+        "user_id": "test-user",
+        "user_query": "Research apartments in Pune.",
+    })
+
+    assert result["extracted_preferences"].preferred_cities == ["Pune"]
+    assert result["extracted_preferences"].preferred_localities == []
+
+
 if __name__ == "__main__":
     test_preference_nodes()

@@ -35,6 +35,7 @@ class PriceEvidence(BaseModel):
         default=None,
         gt=0
     )
+    area_text: str | None = None
 
     # Exact source information
     source_title: str

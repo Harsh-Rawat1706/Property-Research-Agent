@@ -29,6 +29,7 @@ streamlit
 requests
 pandas
 plotly
+reportlab
 
 # Tests
 pytest

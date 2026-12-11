@@ -1,12 +1,11 @@
 
 from backend.agents.state import EstateIQState
 
-from backend.schemas.locality import (
-    LocalityCandidate,
-)
+from backend.schemas.locality import LocalityDiscoveryResult
 
 from backend.services.locality_discovery import (
     discover_localities,
+    verify_requested_localities,
 )
 
 from backend.services.price_validator import (
@@ -15,34 +14,37 @@ from backend.services.price_validator import (
 
 
 def locality_discovery_node(state: EstateIQState) -> dict:
-    """
-    Discover localities or use localities explicitly
-    provided by the user.
-    """
+    """Verify supplied localities or discover candidates when none are given."""
 
     preferences = state["preferences"]
 
     print("\n[Node] Locality Discovery Started")
 
-    # Case 1: User has already specified localities.
+    # Case 1: Verify user-specified localities within each selected city.
     if preferences.preferred_localities:
-
-        candidates = [
-            LocalityCandidate(
-                locality_name=locality,
-                city=preferences.preferred_cities[0],
-                reason="Locality explicitly provided by the user",
-                evidence_urls=[],
-            )
-            for locality in preferences.preferred_localities
-        ]
-
-        from backend.schemas.locality import LocalityDiscoveryResult
-
+        candidates, unverified_localities = verify_requested_localities(
+            preferences
+        )
         discovery_result = LocalityDiscoveryResult(
-            city=preferences.preferred_cities[0],
+            city=", ".join(preferences.preferred_cities),
             candidates=candidates,
         )
+        if unverified_localities:
+            message = (
+                "I could not verify "
+                f"{', '.join(unverified_localities)} in "
+                f"{', '.join(preferences.preferred_cities)}. "
+                "Please provide a locality within the selected city, or "
+                "say that you have no preferred locality so I can discover "
+                "localities for you."
+            )
+            return {
+                "locality_discovery": discovery_result,
+                "discovered_localities": [],
+                "missing_fields": [message],
+                "clarification_message": message,
+                "status": "locality_needs_clarification",
+            }
 
     # Case 2: Discover localities automatically.
     else:
@@ -58,6 +60,7 @@ def locality_discovery_node(state: EstateIQState) -> dict:
     return {
         "locality_discovery": discovery_result,
         "discovered_localities": discovered_localities,
+        "clarification_message": None,
     }
 
 

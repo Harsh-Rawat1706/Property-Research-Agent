@@ -20,6 +20,7 @@ from backend.services.locality_discovery import (
     extract_retrieved_sources,
     is_relevant_source,
     validate_candidates,
+    verify_requested_localities,
 )
 from backend.services.price_validator import (
     classify_locality as classify_price_locality,
@@ -531,6 +532,66 @@ def test_discovery_validates_candidates_and_searches_locality_listings(
     assert targeted_url in result.candidates[0].evidence_urls
     assert len(calls) == 6
     assert "Affordability was not assessed" in result.candidates[0].reason
+
+
+def test_requested_locality_is_verified_against_requested_city(
+    monkeypatch,
+) -> None:
+    source = _source(
+        url="https://homes.example/pune/kothrud",
+        title="2 BHK apartment for sale in Kothrud, Pune",
+        content=(
+            "2 BHK apartment for sale in Kothrud, Pune, "
+            "with an asking price of INR 80 lakh."
+        ),
+    )
+    sources = extract_retrieved_sources({"results": [source]})
+    monkeypatch.setattr(
+        locality_service,
+        "_search_sources",
+        lambda *args, **kwargs: sources,
+    )
+    preferences = _preferences().model_copy(update={
+        "preferred_cities": ["Pune"],
+        "preferred_localities": ["Kothrud"],
+    })
+
+    verified, unverified = verify_requested_localities(preferences)
+
+    assert [
+        (candidate.locality_name, candidate.city)
+        for candidate in verified
+    ] == [("Kothrud", "Pune")]
+    assert verified[0].evidence_urls == [source["url"]]
+    assert unverified == []
+
+
+def test_requested_locality_outside_city_is_unverified(
+    monkeypatch,
+) -> None:
+    delhi_source = _source(
+        url="https://homes.example/delhi/rohini-sector-22",
+        title="2 BHK apartment for sale in Rohini Sector 22, Delhi",
+        content=(
+            "2 BHK apartment for sale in Rohini Sector 22, Delhi, "
+            "with an asking price of INR 80 lakh."
+        ),
+    )
+    sources = extract_retrieved_sources({"results": [delhi_source]})
+    monkeypatch.setattr(
+        locality_service,
+        "_search_sources",
+        lambda *args, **kwargs: sources,
+    )
+    preferences = _preferences().model_copy(update={
+        "preferred_cities": ["Pune"],
+        "preferred_localities": ["Rohini Sector 22"],
+    })
+
+    verified, unverified = verify_requested_localities(preferences)
+
+    assert verified == []
+    assert unverified == ["Rohini Sector 22"]
 
 
 def test_price_evidence_must_match_locality_city_and_listing_quote() -> None:

@@ -146,30 +146,41 @@ def build_price_search_query(
     locality = normalize_locality_name(locality)
 
     budget_lakh = preferences.budget_inr / 100000
+    property_type = preferences.property_type
+    property_terms = {
+        "apartment": "apartment or flat",
+        "independent_house": "independent house, villa, or bungalow",
+        "plot": "residential plot or land parcel",
+        "commercial": "commercial property such as office, shop, or showroom",
+    }
+    detail_requirements = (
+        "BHK configuration and built-up area in square feet"
+        if property_type == "apartment"
+        else "property area in the source's stated land or floor-area units"
+    )
 
     return f"""
-    Find actual residential apartment sale listings in
+    Find actual {property_terms[property_type]} sale listings in
     {locality}, {city}, India.
 
     Buyer requirements:
 
-    - Property type: {preferences.property_type}
+    - Property type: {property_type}
     - Maximum purchase budget: INR {budget_lakh:.1f} lakh
 
     Search specifically for:
 
-    1. Individual 1 BHK apartment sale listings.
-    2. Individual 2 BHK apartment sale listings.
-    3. Explicit total asking price in INR.
-    4. Property size in square feet.
-    5. Exact locality and city.
-    6. Listing publication or update date.
-    7. Direct property listing URLs.
+    1. Individual sale listings of the requested property type only.
+    2. Explicit total asking price in INR.
+    3. {detail_requirements}.
+    4. Exact locality and city.
+    5. Listing publication or update date.
+    6. Direct property listing URLs.
 
     Prioritize actual property listings over:
 
+    - Other property types.
     - Generic property price trends.
-    - Price per square foot articles.
     - Rental listings.
     - City-wide market reports.
 
@@ -388,15 +399,6 @@ def _has_listing_context(text: str) -> bool:
     )
 
 
-def _has_apartment_context(text: str) -> bool:
-    normalized = normalize_text(text)
-    apartment_terms = ("apartment", "apartments", "flat", "flats", "bhk")
-    return any(
-        f" {term} " in f" {normalized} "
-        for term in apartment_terms
-    )
-
-
 def _parse_explicit_price_inr(price_text: str) -> int | None:
     match = _PRICE_PATTERN.search(price_text)
     if match is None:
@@ -534,14 +536,49 @@ def _extract_bedrooms(text: str) -> int | None:
 
 
 def _extract_property_type(text: str) -> str | None:
-    match = re.search(
-        r"\b(apartments?|flats?)\b",
-        text,
-        re.IGNORECASE,
-    )
-    if not match:
+    normalized = normalize_text(text)
+    if re.search(
+        r"\b(?:commercial property|commercial space|office space|"
+        r"shop for sale|showroom|warehouse)\b",
+        normalized,
+    ):
+        return "commercial"
+    if re.search(
+        r"\b(?:residential plot|plot for sale|land parcel|"
+        r"plot of land|plots for sale)\b",
+        normalized,
+    ):
+        return "plot"
+    if re.search(
+        r"\b(?:independent house|independent houses|villa|villas|"
+        r"bungalow|bungalows|row house|row houses)\b",
+        normalized,
+    ):
+        return "independent_house"
+    if re.search(r"\b(?:apartments?|flats?|bhk)\b", normalized):
+        return "apartment"
+    return None
+
+
+def normalize_property_type(property_type: str | None) -> str | None:
+    if not property_type:
         return None
-    return "apartment" if match.group(1).lower().startswith("apartment") else "flat"
+    normalized = normalize_text(property_type)
+    if normalized in {"flat", "apartment"}:
+        return "apartment"
+    if normalized in {"house", "independent house", "villa", "bungalow"}:
+        return "independent_house"
+    if normalized in {"land", "plot", "residential plot"}:
+        return "plot"
+    if normalized in {
+        "commercial",
+        "commercial property",
+        "office",
+        "shop",
+        "showroom",
+    }:
+        return "commercial"
+    return None
 
 
 def _extract_area_sqft(text: str) -> float | None:
@@ -554,6 +591,18 @@ def _extract_area_sqft(text: str) -> float | None:
     if not match:
         return None
     return float(match.group(1).replace(",", ""))
+
+
+def _extract_area_text(text: str) -> str | None:
+    match = re.search(
+        r"\b\d[\d,]*(?:\.\d+)?\s*"
+        r"(?:sq\.?\s*ft|sqft|square\s+feet|square\s+foot|"
+        r"sq\.?\s*yd|square\s+yards?|acres?|hectares?|"
+        r"sq\.?\s*m|square\s+met(?:er|re)s?)\b",
+        text,
+        re.IGNORECASE,
+    )
+    return match.group(0).strip() if match else None
 
 
 def _has_ambiguous_locality_context(
@@ -608,6 +657,7 @@ def _candidate_source_contexts(
     source: dict,
     locality: str,
     city: str,
+    property_type: str = "apartment",
 ) -> list[tuple[str, str]]:
     content = source.get("content", "")
     if not isinstance(content, str):
@@ -623,7 +673,7 @@ def _candidate_source_contexts(
             continue
         if not source_matches_city(context, city):
             continue
-        if not _has_apartment_context(context):
+        if _extract_property_type(context) != property_type:
             continue
         contexts.append((segment, context))
     return contexts
@@ -633,6 +683,7 @@ def _deterministic_price_extraction(
     locality: str,
     city: str,
     search_results: list[dict],
+    property_type: str = "apartment",
 ) -> tuple[list[PriceEvidence], list[dict[str, str]]]:
     evidence = []
     ambiguous_contexts = []
@@ -651,10 +702,16 @@ def _deterministic_price_extraction(
             source,
             normalized_locality,
             city,
+            property_type,
         ):
-            bedrooms = _extract_bedrooms(context)
-            property_type = _extract_property_type(context)
+            bedrooms = (
+                _extract_bedrooms(context)
+                if property_type == "apartment"
+                else None
+            )
+            detected_property_type = _extract_property_type(context)
             area_sqft = _extract_area_sqft(context)
+            area_text = _extract_area_text(context)
             mentions = _extract_price_mentions(context)
             if not mentions:
                 if re.search(
@@ -669,7 +726,10 @@ def _deterministic_price_extraction(
                     })
                 continue
 
-            if bedrooms is None or property_type is None:
+            if (
+                detected_property_type != property_type
+                or (property_type == "apartment" and bedrooms is None)
+            ):
                 continue
 
             if _has_range_context(context, mentions):
@@ -693,9 +753,10 @@ def _deterministic_price_extraction(
                         if basis == "price_per_sqft"
                         else mention["price_inr"]
                     ),
-                    property_type=property_type,
+                    property_type=detected_property_type,
                     bedrooms=bedrooms,
                     area_sqft=area_sqft,
+                    area_text=area_text,
                     source_title=title,
                     source_url=source_url,
                     evidence_text=quote,
@@ -708,23 +769,26 @@ def _fallback_extract_ambiguous_prices(
     locality: str,
     city: str,
     ambiguous_contexts: list[dict[str, str]],
+    property_type: str = "apartment",
 ) -> tuple[list[PriceEvidence], str | None]:
     if not ambiguous_contexts:
         return [], None
 
     prompt = f"""
-Extract explicitly stated apartment listing prices from these source
+Extract explicitly stated {property_type} listing prices from these source
 passages only. This is a fallback for ambiguous formatting.
 
 Requested locality: {locality}
 Requested city: {city}
 
 Rules:
-- Require locality, city, apartment/BHK, and price in the same listing.
+- Require locality, city, requested property type, and price in the same listing.
+- Require BHK only for apartments; do not require BHK for other types.
 - Return only verbatim evidence and exact supplied source URLs.
 - Never infer or calculate prices.
 - Do not return price-per-square-foot amounts as total prices.
 - Identify average prices as average_price, not listing_price.
+- Never return a different property type as a substitute.
 - Return an empty evidence list if uncertain.
 
 Source passages:
@@ -748,6 +812,7 @@ def _extract_price_evidence_with_status(
     locality: str,
     city: str,
     search_results: list[dict],
+    property_type: str = "apartment",
 ) -> tuple[list[PriceEvidence], str | None]:
     if not search_results:
         return [], None
@@ -756,11 +821,13 @@ def _extract_price_evidence_with_status(
         locality,
         city,
         search_results,
+        property_type,
     )
     fallback, extraction_error = _fallback_extract_ambiguous_prices(
         locality,
         city,
         ambiguous,
+        property_type,
     )
     return deterministic + fallback, extraction_error
 # --------------------------------------------------
@@ -770,12 +837,14 @@ def _extract_price_evidence_with_status(
 def extract_price_evidence(
     locality: str,
     city: str,
-    search_results: list[dict]
+    search_results: list[dict],
+    property_type: str = "apartment",
 ) -> list[PriceEvidence]:
     evidence, extraction_error = _extract_price_evidence_with_status(
         locality,
         city,
         search_results,
+        property_type,
     )
     if extraction_error:
         print(f"[Warning] {extraction_error}")
@@ -790,7 +859,8 @@ def validate_price_evidence(
     evidence_items: list[PriceEvidence],
     search_results: list[dict],
     locality: str,
-    city: str
+    city: str,
+    property_type: str = "apartment",
 ) -> list[PriceEvidence]:
 
     source_map = {}
@@ -859,6 +929,7 @@ def validate_price_evidence(
                 },
                 locality,
                 city,
+                property_type,
             )
             for supported_quote, context in source_contexts:
                 if normalize_text(segment) not in normalize_text(supported_quote):
@@ -869,17 +940,31 @@ def validate_price_evidence(
                     continue
 
                 bedrooms = _extract_bedrooms(context)
-                property_type = _extract_property_type(context)
-                if evidence.bedrooms is not None and (
-                    bedrooms != evidence.bedrooms
+                source_property_type = _extract_property_type(context)
+                if source_property_type != property_type:
+                    continue
+                if property_type == "apartment" and (
+                    bedrooms is None
+                    or evidence.bedrooms is None
+                    or bedrooms != evidence.bedrooms
                 ):
                     continue
-                if evidence.property_type and property_type is None:
+                if property_type != "apartment" and evidence.bedrooms is not None:
                     continue
-                if evidence.area_sqft is not None:
-                    source_area = _extract_area_sqft(context)
-                    if source_area != evidence.area_sqft:
-                        continue
+                if (
+                    evidence.property_type
+                    and normalize_property_type(evidence.property_type)
+                    != property_type
+                ):
+                    continue
+                if evidence.area_sqft is not None and (
+                    _extract_area_sqft(context) != evidence.area_sqft
+                ):
+                    continue
+                if evidence.area_text and normalize_text(
+                    evidence.area_text
+                ) not in normalize_text(context):
+                    continue
 
                 mentions = _extract_price_mentions(context)
                 normalized_price_text = normalize_text(evidence.price_text)
@@ -898,8 +983,10 @@ def validate_price_evidence(
                 if evidence.price_basis == "listing_price":
                     if (
                         not _has_listing_context(context)
-                        or bedrooms is None
-                        or property_type is None
+                        or (
+                            property_type == "apartment"
+                            and bedrooms is None
+                        )
                         or matching_price["price_basis"] != "listing_price"
                         or matching_price["price_inr"] != evidence.price_inr
                     ):
@@ -907,8 +994,10 @@ def validate_price_evidence(
                 elif evidence.price_basis == "average_price":
                     if (
                         not _has_average_context(context)
-                        or bedrooms is None
-                        or property_type is None
+                        or (
+                            property_type == "apartment"
+                            and bedrooms is None
+                        )
                         or evidence.price_inr is None
                         or matching_price["price_inr"] != evidence.price_inr
                     ):
@@ -992,12 +1081,16 @@ def _is_complete_listing_evidence(
     evidence: PriceEvidence,
     locality: str,
     city: str,
+    property_type: str = "apartment",
 ) -> bool:
     if (
         evidence.price_basis != "listing_price"
         or evidence.price_inr is None
-        or evidence.bedrooms is None
-        or not evidence.property_type
+        or (
+            property_type == "apartment"
+            and evidence.bedrooms is None
+        )
+        or normalize_property_type(evidence.property_type) != property_type
         or not evidence.source_title.strip()
         or not evidence.evidence_text.strip()
         or not source_mentions_locality(
@@ -1021,6 +1114,7 @@ def _is_complete_listing_evidence(
         },
         locality,
         city,
+        property_type,
     )
     for _, context in contexts:
         source_property_type = _extract_property_type(context)
@@ -1028,10 +1122,11 @@ def _is_complete_listing_evidence(
             not _has_listing_context(context)
             or not source_mentions_locality(context, locality)
             or not source_matches_city(context, city)
-            or _extract_bedrooms(context) != evidence.bedrooms
-            or source_property_type is None
-            or normalize_text(evidence.property_type)
-            not in {"apartment", "flat"}
+            or source_property_type != property_type
+            or (
+                property_type == "apartment"
+                and _extract_bedrooms(context) != evidence.bedrooms
+            )
         ):
             continue
 
@@ -1053,6 +1148,10 @@ def _is_complete_listing_evidence(
             _extract_area_sqft(context) != evidence.area_sqft
         ):
             continue
+        if evidence.area_text and normalize_text(
+            evidence.area_text
+        ) not in normalize_text(context):
+            continue
         return True
 
     return False
@@ -1070,7 +1169,9 @@ def classify_locality(
     has_conflicts: bool = False,
     extraction_error: str | None = None,
     search_error: str | None = None,
+    property_type: str = "apartment",
 ) -> LocalityPriceValidation:
+    property_label = property_type.replace("_", " ")
 
     if has_conflicts:
 
@@ -1092,6 +1193,7 @@ def classify_locality(
                 item,
                 locality,
                 city,
+                property_type,
             )
         ]
 
@@ -1111,7 +1213,7 @@ def classify_locality(
                 )
             else:
                 assessment = (
-                    "No verified total apartment listing price "
+                    f"No verified total {property_label} listing price "
                     "was available. Budget compatibility cannot "
                     "be established."
                 )
@@ -1124,7 +1226,7 @@ def classify_locality(
             status = "WITHIN_BUDGET"
 
             assessment = (
-                "At least one sourced apartment listing "
+                f"At least one sourced {property_label} listing "
                 "has an asking price within the user's budget. "
                 "Availability and purchase feasibility "
                 "are not guaranteed."
@@ -1145,7 +1247,7 @@ def classify_locality(
             status = "ABOVE_BUDGET"
 
             assessment = (
-                "All verified apartment listing prices "
+                f"All verified {property_label} listing prices "
                 "found in this research exceed the user's "
                 "budget. This does not prove that no cheaper "
                 "property exists in the locality."
@@ -1172,7 +1274,7 @@ def validate_locality_prices(
     candidates: list[LocalityCandidate]
 ) -> PriceValidationReport:
 
-    print("\n[Service] Validating apartment prices...")
+    print("\n[Service] Validating property prices...")
 
     validation_results = []
 
@@ -1240,7 +1342,8 @@ def validate_locality_prices(
             extracted, extraction_error = _extract_price_evidence_with_status(
                 normalized_locality,
                 city,
-                search_results
+                search_results,
+                preferences.property_type,
             )
 
             # Step 5: Validate extracted evidence
@@ -1248,7 +1351,8 @@ def validate_locality_prices(
                 evidence_items=extracted,
                 search_results=search_results,
                 locality=normalized_locality,
-                city=city
+                city=city,
+                property_type=preferences.property_type,
             )
 
             # Step 6: Deduplicate and detect conflicts
@@ -1265,6 +1369,7 @@ def validate_locality_prices(
             has_conflicts=has_conflicts,
             extraction_error=extraction_error,
             search_error=search_error,
+            property_type=preferences.property_type,
         )
 
         validation_results.append(validation)

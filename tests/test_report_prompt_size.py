@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 
-from backend.schemas.report import ResearchReport
+from backend.schemas.report import ResearchFinding, ResearchReport
 from backend.schemas.research import EvidenceItem
 from backend.services import report_generator
 
@@ -89,3 +89,57 @@ def test_structured_report_failure_returns_source_grounded_fallback(monkeypatch)
     assert len(report.findings) == 1
     assert report.findings[0].evidence_ids == ["evidence-1"]
     assert report.findings[0].confidence == "low"
+
+
+def test_unsupported_structured_claim_is_removed(monkeypatch):
+    class ClaimingStructuredLLM:
+        def invoke(self, messages):
+            return ResearchReport(
+                locality="Dwarka",
+                city="Delhi",
+                executive_summary="Summary",
+                findings=[
+                    ResearchFinding(
+                        category="connectivity",
+                        finding="Metro service extends through Dwarka.",
+                        evidence_ids=["evidence-1", "unknown-id"],
+                        confidence="medium",
+                    ),
+                    ResearchFinding(
+                        category="connectivity",
+                        finding="A new hospital opened in Dwarka.",
+                        evidence_ids=["evidence-1"],
+                        confidence="high",
+                    ),
+                ],
+                overall_risks=[],
+                data_gaps=[],
+                disclaimer="For information only.",
+            )
+
+    monkeypatch.setattr(
+        report_generator,
+        "structured_llm",
+        ClaimingStructuredLLM(),
+    )
+    evidence = EvidenceItem(
+        evidence_id="evidence-1",
+        task_ids=["task-1"],
+        categories=["connectivity"],
+        title="Metro service in Dwarka",
+        source_url="https://example.com/metro",
+        snippet="Metro service is operating in Dwarka.",
+        retrieved_at=datetime.now(timezone.utc),
+    )
+
+    report = report_generator.generate_research_report(
+        locality="Dwarka",
+        city="Delhi",
+        evidence_items=[evidence],
+        quality_reports=[],
+    )
+
+    assert [finding.finding for finding in report.findings] == [
+        "Metro service extends through Dwarka."
+    ]
+    assert report.findings[0].evidence_ids == ["evidence-1"]
