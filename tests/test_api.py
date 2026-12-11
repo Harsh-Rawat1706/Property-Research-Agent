@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 from backend.api.dependencies import get_db
 from backend.db.base import Base
 from backend.db.models import User
+from backend import main as app_module
 from backend.main import create_app
 from backend.services import authentication
 
@@ -204,6 +205,36 @@ def test_health_endpoint_reports_database_status(client) -> None:
         "database_status": "connected",
         "persistence_initialized": True,
     }
+
+
+def test_preferences_put_cors_preflight_is_allowed(monkeypatch) -> None:
+    frontend_origin = "https://estateiq-4fnb.onrender.com"
+    monkeypatch.setattr(
+        app_module,
+        "get_settings",
+        lambda: SimpleNamespace(configured_cors_origins=[frontend_origin]),
+    )
+    app = create_app()
+
+    @asynccontextmanager
+    async def no_lifespan(_app):
+        yield
+
+    app.router.lifespan_context = no_lifespan
+
+    with TestClient(app) as test_client:
+        response = test_client.options(
+            "/api/v1/preferences/me",
+            headers={
+                "Origin": frontend_origin,
+                "Access-Control-Request-Method": "PUT",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == frontend_origin
+    assert "PUT" in response.headers["access-control-allow-methods"]
 
 
 def test_registration_returns_safe_user_and_hashes_password(client) -> None:
